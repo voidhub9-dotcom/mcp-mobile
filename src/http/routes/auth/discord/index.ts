@@ -149,8 +149,10 @@ ${signOut}</section>`;
 }
 
 export async function GET(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
-    if (notConfigured(res))
-        return;
+    // Token sign-in only needs MCP_AUTH_TOKEN, NOT the Discord OAuth variables.
+    // So a signed-out user must always reach the login page (to paste their
+    // token) even when Discord isn't configured — otherwise the whole dashboard
+    // is locked out behind a "Discord isn't set up" 503.
     const signedIn = !authRequired() || hasValidAuthCookie(req);
     if (!signedIn) {
         loginPage(res, 200, false, safeNext(url.searchParams.get("next")));
@@ -165,16 +167,20 @@ export async function GET(req: IncomingMessage, res: ServerResponse, url: URL): 
         return;
     }
     if (url.searchParams.get("start") === "1") {
+        if (notConfigured(res))
+            return;
         startDiscord(res);
         return;
     }
+    // The Discord-linking dashboard genuinely needs the OAuth variables; show the
+    // setup help only here, once the user is already signed in.
+    if (notConfigured(res))
+        return;
     const flash = ["linked", "tested", "unlinked", "signedout"].find((k) => url.searchParams.has(k)) ?? null;
     await dashboard(res, flash);
 }
 
 export async function POST(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (notConfigured(res))
-        return;
     const form = parseForm(await readBody(req), req.headers["content-type"]);
     const action = form.action || "link";
     if (action === "logout") {
@@ -183,6 +189,7 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
         return;
     }
     if (action === "login") {
+        // Token sign-in: needs only MCP_AUTH_TOKEN, never the Discord variables.
         if (!authRequired()) {
             redirect(res, "/auth/discord");
             return;
@@ -195,7 +202,9 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
         redirect(res, safeNext(form.next));
         return;
     }
-    // action === "link"
+    // action === "link" — starting Discord OAuth genuinely needs the OAuth config.
+    if (notConfigured(res))
+        return;
     if (!authorize(req, res, form.server_token)) {
         loginPage(res, 401, Boolean(form.server_token));
         return;
