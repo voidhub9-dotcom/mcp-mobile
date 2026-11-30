@@ -2642,3 +2642,27 @@ body.decompiler-drag-active * {
     .monitor-metric-card strong { font-size: 18px; }
     .monitor-panel { padding: 18px; }
 }
+
+/* ─── AI Agent Loop view ─────────────────────────── */
+.task-body { padding: 4px 2px 24px; }
+.task-empty { color: var(--text-tertiary); font-size: 13px; padding: 24px 4px; }
+.task-empty code { font-family: var(--mono); background: var(--surface-raised); padding: 1px 5px; border-radius: 4px; }
+.task-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+.task-goal { font-size: 15px; font-weight: 600; color: var(--text); }
+.task-badge { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); }
+.task-badge--running { color: var(--blue); border-color: var(--blue); }
+.task-badge--done { color: var(--green); border-color: var(--green); }
+.task-badge--aborted { color: #e0666f; border-color: #e0666f; }
+.task-meta { font-size: 12px; color: var(--text-tertiary); font-family: var(--mono); margin-bottom: 10px; }
+.task-progress { height: 6px; background: var(--surface-raised); border-radius: 999px; overflow: hidden; margin-bottom: 16px; }
+.task-progress-fill { height: 100%; background: var(--blue); border-radius: 999px; transition: width var(--transition); }
+.task-steps { display: flex; flex-direction: column; gap: 6px; }
+.task-step { display: grid; grid-template-columns: 44px 72px 1fr; align-items: start; gap: 10px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.task-step-n { font-family: var(--mono); font-size: 12px; color: var(--text-tertiary); }
+.task-step-v { font-size: 10px; font-weight: 700; letter-spacing: .05em; text-align: center; padding: 2px 0; border-radius: 4px; }
+.task-step-v--pass { color: var(--green); background: color-mix(in srgb, var(--green) 14%, transparent); }
+.task-step-v--fail { color: #e0666f; background: color-mix(in srgb, #e0666f 14%, transparent); }
+.task-step-v--partial { color: #d9a441; background: color-mix(in srgb, #d9a441 16%, transparent); }
+.task-step-body { font-size: 12.5px; color: var(--text-secondary); line-height: 1.5; word-break: break-word; }
+.task-step-k { font-family: var(--mono); font-size: 10px; text-transform: uppercase; color: var(--text-tertiary); margin-right: 2px; }
+.task-dim { color: var(--text-tertiary); }

@@ -118,6 +118,7 @@ const viewServer = $('viewServer');
 const viewSettings = $('viewSettings');
 const viewServerLogs = $('viewServerLogs');
 const viewScripts = $('viewScripts');
+const viewTask = $('viewTask');
 const topbarBack = $('topbarBack');
 const sidebarNavHome = $('sidebarNavHome');
 const sidebarNavClient = $('sidebarNavClient');
@@ -342,7 +343,7 @@ function updateUptime() {
 }
 setInterval(updateUptime, 1000);
 
-const allViews = () => [viewClients, viewOverview, viewTools, viewServer, viewSettings, viewServerLogs, viewScripts];
+const allViews = () => [viewClients, viewOverview, viewTools, viewServer, viewSettings, viewServerLogs, viewScripts, viewTask];
 
 function setSidebarMode(mode) {
     dashboardMode = mode;
@@ -358,11 +359,12 @@ function setSidebarMode(mode) {
 function showView(name) {
     const prevView = currentView;
     currentView = name;
+    stopTaskPolling();
     allViews().forEach(v => {
         v.style.display = 'none';
         v.classList.remove('view--entering');
     });
-    const labels = {clients:'Clients',server:'Server','server-logs':'Logs',settings:'Settings',overview:'Overview',tools:'Tools',scripts:'Scripts'};
+    const labels = {clients:'Clients',server:'Server','server-logs':'Logs',settings:'Settings',overview:'Overview',tools:'Tools',scripts:'Scripts',task:'AI Loop'};
     topbarSection.textContent = labels[name] || name;
 
     let targetView = null;
@@ -376,6 +378,7 @@ function showView(name) {
         viewTools.style.display = 'block'; 
         if (!activeTool) selectTool('script-grep');
     }
+    else if (name === 'task') { targetView = viewTask; viewTask.style.display = 'block'; startTaskPolling(); }
     else if (name === 'scripts') { 
         targetView = viewScripts;
         viewScripts.style.display = 'block'; 
@@ -1061,6 +1064,65 @@ spinStyle.textContent = '@keyframes spin { to { transform: rotate(360deg); } }';
 document.head.appendChild(spinStyle);
 
 let serverLogsLive = true;
+let taskPollTimer = null;
+function stopTaskPolling() {
+    if (taskPollTimer) { clearInterval(taskPollTimer); taskPollTimer = null; }
+}
+function startTaskPolling() {
+    fetchTask();
+    stopTaskPolling();
+    taskPollTimer = setInterval(fetchTask, 2000);
+}
+function escapeTaskText(v) {
+    return String(v == null ? '' : v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+async function fetchTask() {
+    const body = document.getElementById('taskBody');
+    if (!body) return;
+    try {
+        const res = await dashboardApiFetch('/api/task');
+        const data = await res.json();
+        renderTask(data && data.task ? data.task : null);
+    } catch (e) {
+        body.innerHTML = '<div class="task-empty">Could not load the task loop.</div>';
+    }
+}
+function renderTask(task) {
+    const body = document.getElementById('taskBody');
+    if (!body) return;
+    if (!task) {
+        body.innerHTML = '<div class="task-empty">No active task. The AI starts one with <code>task-begin</code> and updates it each step.</div>';
+        return;
+    }
+    const pct = task.maxIterations > 0 ? Math.min(100, Math.round((task.iteration / task.maxIterations) * 100)) : 0;
+    const statusClass = task.status === 'done' ? 'task-badge--done' : task.status === 'aborted' ? 'task-badge--aborted' : 'task-badge--running';
+    const statusLabel = task.status === 'done' ? (task.verifiedExit ? 'verified' : 'done') : task.status;
+    const steps = Array.isArray(task.steps) ? task.steps : [];
+    const stepRows = steps.slice().reverse().map(st => {
+        const v = st.verify === 'pass' ? 'pass' : st.verify === 'fail' ? 'fail' : 'partial';
+        const bits = [];
+        if (st.plan) bits.push('<span class="task-step-k">plan</span> ' + escapeTaskText(st.plan));
+        if (st.action) bits.push('<span class="task-step-k">act</span> ' + escapeTaskText(st.action));
+        if (st.observation) bits.push('<span class="task-step-k">obs</span> ' + escapeTaskText(st.observation));
+        if (st.note) bits.push('<span class="task-step-k">note</span> ' + escapeTaskText(st.note));
+        return '<div class="task-step">'
+            + '<div class="task-step-n">#' + escapeTaskText(st.n) + '</div>'
+            + '<div class="task-step-v task-step-v--' + v + '">' + v.toUpperCase() + '</div>'
+            + '<div class="task-step-body">' + (bits.join(' &nbsp;·&nbsp; ') || '<span class="task-dim">(no detail)</span>') + '</div>'
+            + '</div>';
+    }).join('');
+    body.innerHTML =
+        '<div class="task-head">'
+        +   '<div class="task-goal">' + escapeTaskText(task.goal) + '</div>'
+        +   '<span class="task-badge ' + statusClass + '">' + escapeTaskText(statusLabel) + '</span>'
+        + '</div>'
+        + '<div class="task-meta">Iteration ' + escapeTaskText(task.iteration) + ' / ' + escapeTaskText(task.maxIterations)
+        +   (task.placeId ? ' &nbsp;·&nbsp; place ' + escapeTaskText(task.placeId) : '')
+        +   ' &nbsp;·&nbsp; id ' + escapeTaskText(task.id) + '</div>'
+        + '<div class="task-progress"><div class="task-progress-fill" style="width:' + pct + '%"></div></div>'
+        + '<div class="task-steps">' + (stepRows || '<div class="task-empty">No steps recorded yet.</div>') + '</div>';
+}
+
 async function fetchServerLogs() {
     try {
         const res = await dashboardApiFetch('/api/server-logs?limit=200');
