@@ -3493,6 +3493,170 @@ end
 return{count=#n,results=n}
 end)
 
+f:BindToTypeRaw("describe-screen",function(g)
+local h=math.max(5,math.min(tonumber(g.maxItems)or 40,120))
+local i={}
+local function add(j)table.insert(i,j)end
+
+local j=c.CurrentCamera
+local k,l=1280,720
+if j then
+pcall(function()k=j.ViewportSize.X;l=j.ViewportSize.Y end)
+if k<=0 then k=1280 end
+if l<=0 then l=720 end
+end
+
+local function quad(m,n)
+local o=(m<k/3)and"left"or(m>k*2/3)and"right"or"center"
+local p=(n<l/3)and"top"or(n>l*2/3)and"bottom"or"middle"
+if p=="middle"and o=="center"then return"center"end
+return p.."-"..o
+end
+
+add(string.format("SCREEN %dx%d (text view - executor cannot capture pixels)",math.floor(k),math.floor(l)))
+
+local m=b.LocalPlayer
+local n
+if m then
+local o={}
+local p=m.Character
+if p then
+local q=p:FindFirstChildOfClass"Humanoid"
+if q then
+table.insert(o,string.format("HP %d/%d",math.floor(q.Health),math.floor(q.MaxHealth)))
+table.insert(o,string.format("walkspeed %d",math.floor(q.WalkSpeed)))
+end
+n=p:FindFirstChild"HumanoidRootPart"
+if n then
+local r=n.Position
+table.insert(o,string.format("pos (%d, %d, %d)",math.floor(r.X),math.floor(r.Y),math.floor(r.Z)))
+end
+local r=p:FindFirstChildOfClass"Tool"
+if r then table.insert(o,string.format("tool %q",r.Name))end
+end
+local q=m:FindFirstChild"leaderstats"
+if q then
+for r,s in q:GetChildren()do
+local t,u=pcall(function()return s.Value end)
+if t then table.insert(o,string.format("%s=%s",s.Name,tostring(u)))end
+end
+end
+if#o>0 then add("HUD: "..table.concat(o,", "))end
+end
+
+local o={}
+if m then
+local p=m:FindFirstChildOfClass"PlayerGui"
+if p then
+local function scan(q,r)
+if r>6 or#o>=h then return end
+for s,t in q:GetChildren()do
+if#o>=h then break end
+local u=true
+pcall(function()u=t.Visible end)
+if u then
+local v,w
+if t:IsA"TextButton"then v="Button";w=t.Text
+elseif t:IsA"ImageButton"then v="ImageButton"
+elseif t:IsA"TextLabel"then v="Label";w=t.Text
+elseif t:IsA"TextBox"then v="TextBox";w=(t.Text~=""and t.Text)or t.PlaceholderText
+end
+if v then
+local x=""
+pcall(function()
+local y,z=t.AbsolutePosition,t.AbsoluteSize
+if z.X>0 and z.Y>0 then
+local A,B=y.X+z.X/2,y.Y+z.Y/2
+if A>=0 and B>=0 and A<=k and B<=l then
+x=" @ "..quad(A,B)
+else
+x=" @ offscreen"
+end
+end
+end)
+local y=(w and w~="")and(" "..string.format("%q",string.sub(w,1,40)))or""
+table.insert(o,string.format("[%s]%s%s",v,y,x))
+end
+end
+scan(t,r+1)
+end
+end
+for q,r in p:GetChildren()do
+if r:IsA"ScreenGui"then
+local s=false
+pcall(function()s=r.Enabled end)
+if s then scan(r,0)end
+end
+end
+end
+end
+add""
+if#o>0 then
+add(string.format("VISIBLE UI (%d):",#o))
+for p,q in o do add("  "..q)end
+else
+add"VISIBLE UI: none detected"
+end
+
+local p={}
+local q=0
+if j then
+local r={}
+for s,t in b:GetPlayers()do
+if t~=m and t.Character then
+local u=t.Character:FindFirstChild"HumanoidRootPart"
+if u then table.insert(r,{name=t.Name,hrp=u,kind="Player"})end
+end
+end
+local s=0
+local t=m and m.Character
+for u,v in c:GetChildren()do
+if s>=300 then break end
+s=s+1
+if v:IsA"Model"and v~=t then
+local w=v:FindFirstChildOfClass"Humanoid"
+if w then
+local x=v:FindFirstChild"HumanoidRootPart"or v.PrimaryPart
+if x then table.insert(r,{name=v.Name,hrp=x,kind="NPC"})end
+end
+end
+end
+for u,v in r do
+if#p>=h then break end
+local w,x,y=pcall(function()
+local w,x=j:WorldToViewportPoint(v.hrp.Position)
+return w,x
+end)
+if w and x then
+local z=n and math.floor((v.hrp.Position-n.Position).Magnitude)or-1
+if y and x.Z>0 then
+table.insert(p,{
+s=string.format("%s %q%s @ %s",v.kind,v.name,(z>=0 and(" dist "..z)or""),quad(x.X,x.Y)),
+d=z,
+})
+else
+q=q+1
+end
+end
+end
+table.sort(p,function(u,v)
+local w=u.d>=0 and u.d or 1e9
+local x=v.d>=0 and v.d or 1e9
+return w<x
+end)
+end
+add""
+if#p>0 then
+add(string.format("ON-SCREEN ENTITIES (%d, nearest first):",#p))
+for r,s in p do add("  "..s.s)end
+else
+add"ON-SCREEN ENTITIES: none"
+end
+if q>0 then add(string.format("(+%d more entities off-screen)",q))end
+
+return table.concat(i,"\n")
+end)
+
 f:BindToType("trace-game-activity",function(g)
 local h=math.max(1,math.min(tonumber(g.duration)or 5,30))
 local i=b.LocalPlayer

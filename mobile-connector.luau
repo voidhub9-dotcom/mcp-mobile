@@ -787,6 +787,172 @@ Callbacks["script-grep"] = function(data)
     return { count = #results, results = results }
 end
 
+RawCallbacks["describe-screen"] = true
+Callbacks["describe-screen"] = function(data)
+    local Workspace = game:GetService("Workspace")
+        local maxItems = math.max(5, math.min(tonumber(data.maxItems) or 40, 120))
+        local lines = {}
+        local function add(s) table.insert(lines, s) end
+
+        local cam = Workspace.CurrentCamera
+        local vw, vh = 1280, 720
+        if cam then
+            pcall(function() vw = cam.ViewportSize.X; vh = cam.ViewportSize.Y end)
+            if vw <= 0 then vw = 1280 end
+            if vh <= 0 then vh = 720 end
+        end
+
+        local function quad(x, y)
+            local col = (x < vw / 3) and "left" or (x > vw * 2 / 3) and "right" or "center"
+            local row = (y < vh / 3) and "top" or (y > vh * 2 / 3) and "bottom" or "middle"
+            if row == "middle" and col == "center" then return "center" end
+            return row .. "-" .. col
+        end
+
+        add(string.format("SCREEN %dx%d (text view - executor cannot capture pixels)", math.floor(vw), math.floor(vh)))
+
+        local player = Players.LocalPlayer
+        local localHRP = nil
+        if player then
+            local hudParts = {}
+            local char = player.Character
+            if char then
+                local hum = char:FindFirstChildOfClass("Humanoid")
+                if hum then
+                    table.insert(hudParts, string.format("HP %d/%d", math.floor(hum.Health), math.floor(hum.MaxHealth)))
+                    table.insert(hudParts, string.format("walkspeed %d", math.floor(hum.WalkSpeed)))
+                end
+                localHRP = char:FindFirstChild("HumanoidRootPart")
+                if localHRP then
+                    local p = localHRP.Position
+                    table.insert(hudParts, string.format("pos (%d, %d, %d)", math.floor(p.X), math.floor(p.Y), math.floor(p.Z)))
+                end
+                local tool = char:FindFirstChildOfClass("Tool")
+                if tool then table.insert(hudParts, string.format("tool %q", tool.Name)) end
+            end
+            local ls = player:FindFirstChild("leaderstats")
+            if ls then
+                for _, stat in ls:GetChildren() do
+                    local okv, v = pcall(function() return stat.Value end)
+                    if okv then table.insert(hudParts, string.format("%s=%s", stat.Name, tostring(v))) end
+                end
+            end
+            if #hudParts > 0 then add("HUD: " .. table.concat(hudParts, ", ")) end
+        end
+
+        local uiList = {}
+        if player then
+            local pg = player:FindFirstChildOfClass("PlayerGui")
+            if pg then
+                local function scan(parent, depth)
+                    if depth > 6 or #uiList >= maxItems then return end
+                    for _, child in parent:GetChildren() do
+                        if #uiList >= maxItems then break end
+                        local vis = true
+                        pcall(function() vis = child.Visible end)
+                        if vis then
+                            local cls, text = nil, nil
+                            if child:IsA("TextButton") then cls = "Button"; text = child.Text
+                            elseif child:IsA("ImageButton") then cls = "ImageButton"
+                            elseif child:IsA("TextLabel") then cls = "Label"; text = child.Text
+                            elseif child:IsA("TextBox") then cls = "TextBox"; text = (child.Text ~= "" and child.Text) or child.PlaceholderText
+                            end
+                            if cls then
+                                local where = ""
+                                pcall(function()
+                                    local ap, asz = child.AbsolutePosition, child.AbsoluteSize
+                                    if asz.X > 0 and asz.Y > 0 then
+                                        local cx, cy = ap.X + asz.X / 2, ap.Y + asz.Y / 2
+                                        if cx >= 0 and cy >= 0 and cx <= vw and cy <= vh then
+                                            where = " @ " .. quad(cx, cy)
+                                        else
+                                            where = " @ offscreen"
+                                        end
+                                    end
+                                end)
+                                local t = (text and text ~= "") and (" " .. string.format("%q", string.sub(text, 1, 40))) or ""
+                                table.insert(uiList, string.format("[%s]%s%s", cls, t, where))
+                            end
+                        end
+                        scan(child, depth + 1)
+                    end
+                end
+                for _, gui in pg:GetChildren() do
+                    if gui:IsA("ScreenGui") then
+                        local en = false
+                        pcall(function() en = gui.Enabled end)
+                        if en then scan(gui, 0) end
+                    end
+                end
+            end
+        end
+        add("")
+        if #uiList > 0 then
+            add(string.format("VISIBLE UI (%d):", #uiList))
+            for _, u in uiList do add("  " .. u) end
+        else
+            add("VISIBLE UI: none detected")
+        end
+
+        local entities = {}
+        local offCount = 0
+        if cam then
+            local candidates = {}
+            for _, pl in Players:GetPlayers() do
+                if pl ~= player and pl.Character then
+                    local hrp = pl.Character:FindFirstChild("HumanoidRootPart")
+                    if hrp then table.insert(candidates, { name = pl.Name, hrp = hrp, kind = "Player" }) end
+                end
+            end
+            local scanned = 0
+            local localChar = player and player.Character
+            for _, m in Workspace:GetChildren() do
+                if scanned >= 300 then break end
+                scanned = scanned + 1
+                if m:IsA("Model") and m ~= localChar then
+                    local hum = m:FindFirstChildOfClass("Humanoid")
+                    if hum then
+                        local hrp = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
+                        if hrp then table.insert(candidates, { name = m.Name, hrp = hrp, kind = "NPC" }) end
+                    end
+                end
+            end
+            for _, c in candidates do
+                if #entities >= maxItems then break end
+                local okp, sv, onScreen = pcall(function()
+                    local v, vis = cam:WorldToViewportPoint(c.hrp.Position)
+                    return v, vis
+                end)
+                if okp and sv then
+                    local dist = localHRP and math.floor((c.hrp.Position - localHRP.Position).Magnitude) or -1
+                    if onScreen and sv.Z > 0 then
+                        table.insert(entities, {
+                            s = string.format("%s %q%s @ %s", c.kind, c.name, (dist >= 0 and (" dist " .. dist) or ""), quad(sv.X, sv.Y)),
+                            d = dist,
+                        })
+                    else
+                        offCount = offCount + 1
+                    end
+                end
+            end
+            table.sort(entities, function(a, b)
+                local da = a.d >= 0 and a.d or 1e9
+                local db = b.d >= 0 and b.d or 1e9
+                return da < db
+            end)
+        end
+        add("")
+        if #entities > 0 then
+            add(string.format("ON-SCREEN ENTITIES (%d, nearest first):", #entities))
+            for _, e in entities do add("  " .. e.s) end
+        else
+            add("ON-SCREEN ENTITIES: none")
+        end
+        if offCount > 0 then add(string.format("(+%d more entities off-screen)", offCount)) end
+
+        return table.concat(lines, "\n")
+end
+
 RawCallbacks["client-screenshot"] = true
 Callbacks["client-screenshot"] = function(data)
     local maxWidth = tonumber(data.maxWidth) or 1280

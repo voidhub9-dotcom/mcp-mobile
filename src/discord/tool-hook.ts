@@ -32,6 +32,7 @@ const STAGE_BY_TOOL: Record<string, PresenceStage | "keep"> = {
     "trace-game-activity": "exploring",
     "research-game": "exploring",
     "orient": "exploring",
+    "describe-screen": "exploring",
     "recall-game": "exploring",
     "remember-game": "keep",
     "client-screenshot": "exploring",
