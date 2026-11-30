@@ -4,10 +4,16 @@ import { BASE_URL, WS_PORT } from "../../../config.js";
 import { getInstanceRole } from "../../../bridge/handlers/shared/communication.js";
 import { isSupported, performScreenshot, type ScreenshotResult, } from "../../../platform/windows-screenshot.js";
 import { buildScreenshotDiagnosis } from "../inspection/client-screenshot.js";
+import { exportImageToPasteVoid } from "../../../shared/paste-void.js";
+
+type ToolContent =
+    | { type: "text"; text: string }
+    | { type: "image"; data: string; mimeType: string };
+
 export default function register(server: McpServer): void {
     server.registerTool("screenshot-window", {
         title: "Take a screenshot of a Roblox window",
-        description: "Capture an actual OS screenshot of a Roblox window via Windows APIs. Returns a downscaled JPEG to limit vision-token cost. Provide pid when multiple windows are open; secondary servers relay capture to the primary host.",
+        description: "Capture an actual OS screenshot of a Roblox window via Windows APIs (requires this MCP server to be running on the same Windows PC as Roblox; no executor support needed). Returns a downscaled JPEG. Set exportToPasteVoid=true to also upload it to paste-void and get back a shareable https link — useful when the chat cannot render inline images, or to hand the user a link. Provide pid when multiple windows are open; secondary servers relay capture to the primary host.",
         inputSchema: z.object({
             pid: z
                 .number()
@@ -18,8 +24,13 @@ export default function register(server: McpServer): void {
                 .describe("Maximum image width in pixels; the screenshot is downscaled to this (default: 1280). Lower values cost fewer vision tokens.")
                 .optional()
                 .default(1280),
+            exportToPasteVoid: z
+                .boolean()
+                .describe("Upload the screenshot to paste-void and include the hosted https link in the response (in addition to the inline image). Use when the user wants a shareable link or the chat can't show inline images.")
+                .optional()
+                .default(false),
         }),
-    }, async ({ pid, maxWidth }) => {
+    }, async ({ pid, maxWidth, exportToPasteVoid }) => {
         if (getInstanceRole() === "secondary") {
             try {
                 const primaryBase = BASE_URL ? BASE_URL.replace(/\/$/, "") : `http://localhost:${WS_PORT}`;
@@ -30,16 +41,11 @@ export default function register(server: McpServer): void {
                     body: JSON.stringify({ pid, maxWidth }),
                 });
                 const result = (await resp.json()) as ScreenshotResult;
-                return renderScreenshotResult(result);
+                return await renderScreenshotResult(result, exportToPasteVoid);
             }
             catch (err) {
                 return {
-                    content: [
-                        {
-                            type: "text" as const,
-                            text: `Failed to relay screenshot to primary: ${(err as Error).message || err}`,
-                        },
-                    ],
+                    content: [{ type: "text" as const, text: `Failed to relay screenshot to primary: ${(err as Error).message || err}` }],
                     isError: true,
                 };
             }
@@ -52,86 +58,61 @@ export default function register(server: McpServer): void {
                     data: { maxWidth, quality: 80 },
                     stampClient: true,
                     maxOutputChars: 32000,
-                    failureMessage: () => "Client-side screenshot is not supported by this executor. The screenshot-window tool requires Windows, and the connected executor does not support in-game screenshot capture.",
+                    failureMessage: () => buildScreenshotDiagnosis(),
                 });
-                if (result.isError) {
+                if (result.isError)
                     return result;
-                }
-                const text = (result.content as any[])
-                    ?.filter((c: any) => c.type === "text")
-                    .map((c: any) => c.text)
+                const text = (result.content as { type: string; text?: string }[])
+                    ?.filter((c) => c.type === "text")
+                    .map((c) => c.text ?? "")
                     .join("");
-                if (text) {
-                    const match = text.match(/data:image\/([a-z]+);base64,([A-Za-z0-9+/=]+)/);
-                    if (match) {
-                        return {
-                            content: [
-                                {
-                                    type: "image" as const,
-                                    data: match[2],
-                                    mimeType: `image/${match[1]}`,
-                                },
-                            ],
-                        };
-                    }
-                }
+                const match = text.match(/data:image\/([a-z]+);base64,([A-Za-z0-9+/=]+)/);
+                if (match)
+                    return await finishImage(match[2]!, `image/${match[1]}`, exportToPasteVoid, "In-game screenshot captured.");
                 return result;
             }
             catch {
-                return {
-                    content: [{ type: "text" as const, text: buildScreenshotDiagnosis() }],
-                    isError: true,
-                };
+                return { content: [{ type: "text" as const, text: buildScreenshotDiagnosis() }], isError: true };
             }
         }
         try {
-            return renderScreenshotResult(performScreenshot(pid, maxWidth));
+            return await renderScreenshotResult(performScreenshot(pid, maxWidth), exportToPasteVoid);
         }
         catch (err) {
             return {
-                content: [
-                    {
-                        type: "text" as const,
-                        text: `Screenshot failed: ${(err as Error).message || err}\n\n${buildScreenshotDiagnosis()}`,
-                    },
-                ],
+                content: [{ type: "text" as const, text: `Screenshot failed: ${(err as Error).message || err}\n\n${buildScreenshotDiagnosis()}` }],
                 isError: true,
             };
         }
     });
 }
-function renderScreenshotResult(result: ScreenshotResult) {
-    if (result.error) {
-        return {
-            content: [{ type: "text" as const, text: result.error }],
-            isError: true,
-        };
+
+// Upload the captured image to paste-void (when asked) and return the hosted
+// link alongside the inline image, so the AI can both show it and share a URL.
+async function finishImage(data: string, mimeType: string, exportToPasteVoid: boolean, caption: string) {
+    if (exportToPasteVoid) {
+        const upload = await exportImageToPasteVoid(data, mimeType);
+        const note = upload.ok && upload.url
+            ? `${caption} Shareable link: ${upload.url}`
+            : `${caption} (paste-void upload failed: ${upload.error ?? "unknown error"})`;
+        return { content: [{ type: "text", text: note }, { type: "image", data, mimeType }] as ToolContent[] };
     }
+    return { content: [{ type: "text", text: caption }, { type: "image", data, mimeType }] as ToolContent[] };
+}
+
+async function renderScreenshotResult(result: ScreenshotResult, exportToPasteVoid: boolean) {
+    if (result.error)
+        return { content: [{ type: "text" as const, text: result.error }], isError: true };
     if (result.needsDisambiguation && result.windows) {
-        const listing = result.windows.map((w) => `  â¢ PID ${w.pid} â "${w.title}"`).join("\n");
+        const listing = result.windows.map((w) => `  - PID ${w.pid} - "${w.title}"`).join("\n");
         return {
-            content: [
-                {
-                    type: "text" as const,
-                    text: "Multiple Roblox windows were found. Please re-call this tool with the `pid` parameter set to the correct process:\n\n" +
-                        listing,
-                },
-            ],
+            content: [{
+                type: "text" as const,
+                text: "Multiple Roblox windows were found. Re-call this tool with the `pid` parameter set to the correct process:\n\n" + listing,
+            }],
         };
     }
-    if (result.imageBase64) {
-        return {
-            content: [
-                {
-                    type: "image" as const,
-                    data: result.imageBase64,
-                    mimeType: result.mimeType ?? "image/jpeg",
-                },
-            ],
-        };
-    }
-    return {
-        content: [{ type: "text" as const, text: "Screenshot failed: unexpected result." }],
-        isError: true,
-    };
+    if (result.imageBase64)
+        return await finishImage(result.imageBase64, result.mimeType ?? "image/jpeg", exportToPasteVoid, "Screenshot captured.");
+    return { content: [{ type: "text" as const, text: "Screenshot failed: unexpected result." }], isError: true };
 }
