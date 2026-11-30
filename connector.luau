@@ -4065,42 +4065,262 @@ k.summary.likelyHasAntiCheat=#k.nameMatches>0 or#k.sourceMatches>0
 return k
 end)
 
-g:BindToType("anticheat-bypass",function(h)
-local i=h.target or"auto"
-local j=h.mode or"safe"
 
-local k
 
-if i=="auto"then
-local l=math.max(5,math.min(tonumber(h.maxScripts)or 20,50))
-local m=0
-local n={}
+
+
+
+
+
+
+
+
+
+
+
+
+local h=[==[
+local genv = (type(getgenv) == "function") and getgenv() or _G
+
+local hasHookMeta = type(hookmetamethod) == "function"
+local hasNewCC = type(newcclosure) == "function"
+local hasRawMeta = type(getrawmetatable) == "function"
+local hasNamecallMethod = type(getnamecallmethod) == "function"
+local hasCallingScript = type(getcallingscript) == "function"
+local hasConnections = type(getconnections) == "function"
+local hasFuncScript = type(getfunctionscript) == "function"
+
+local function wrap(fn)
+    if hasNewCC then return newcclosure(fn) end
+    return fn
+end
+
+-- Resolve a GetFullName() path (e.g. "ReplicatedStorage.AC.Report") to an instance.
+local function resolvePath(path)
+    local ok, inst = pcall(function()
+        local parts = string.split(path, ".")
+        local startIdx = 1
+        if parts[1] == "game" or parts[1] == "Game" then startIdx = 2 end
+        local node = game
+        for i = startIdx, #parts do
+            if not node then return nil end
+            node = node:FindFirstChild(parts[i])
+        end
+        return node
+    end)
+    if ok then return inst end
+    return nil
+end
+
+local REPORT_KEYWORDS = { "report", "flag", "kick", "ban", "detect", "exploit", "cheat", "alert", "webhook", "log", "notify" }
+local MOVEMENT_KEYS = { WalkSpeed = true, JumpPower = true, JumpHeight = true }
+
+-- Idempotent install: if already present, just re-arm with the latest config.
+local existing = genv.__ACB
+if existing and existing.installed then
+    existing.config = CONFIG
+    existing.enabled = true
+    if existing.rebuildSets then existing.rebuildSets() end
+    if existing.captureBaseline then existing.captureBaseline() end
+    return "[ACB] Already installed; re-armed with latest config (no new hooks added)."
+end
+
+local ACB = {
+    installed = false,
+    enabled = true,
+    config = CONFIG,
+    originals = {},
+    acScripts = {},
+    reportRemotes = {},
+    baselines = setmetatable({}, { __mode = "k" }),
+}
+genv.__ACB = ACB
+
+function ACB.rebuildSets()
+    table.clear(ACB.acScripts)
+    table.clear(ACB.reportRemotes)
+    for _, p in ipairs(ACB.config.acScriptPaths or {}) do
+        local inst = resolvePath(p)
+        if inst then ACB.acScripts[inst] = true end
+    end
+    for _, p in ipairs(ACB.config.reportRemotePaths or {}) do
+        local inst = resolvePath(p)
+        if inst then ACB.reportRemotes[inst] = true end
+    end
+end
+
+function ACB.captureBaseline()
+    pcall(function()
+        local plr = game:GetService("Players").LocalPlayer
+        local char = plr and plr.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if hum then
+            ACB.baselines[hum] = {
+                WalkSpeed = hum.WalkSpeed,
+                JumpPower = hum.JumpPower,
+                JumpHeight = hum.JumpHeight,
+            }
+        end
+    end)
+end
+
+ACB.rebuildSets()
+ACB.captureBaseline()
 
 pcall(function()
+    local plr = game:GetService("Players").LocalPlayer
+    if plr then
+        plr.CharacterAdded:Connect(function()
+            task.wait(0.5)
+            ACB.captureBaseline()
+        end)
+    end
+end)
+
+local function nameLooksReport(inst)
+    local ok, name = pcall(function() return inst.Name end)
+    if not ok or type(name) ~= "string" then return false end
+    name = string.lower(name)
+    for _, kw in ipairs(REPORT_KEYWORDS) do
+        if string.find(name, kw, 1, true) then return true end
+    end
+    return false
+end
+
+local function callerIsAC()
+    if not hasCallingScript then return false end
+    local ok, cs = pcall(getcallingscript)
+    if not ok or not cs then return false end
+    if ACB.acScripts[cs] then return true end
+    local ok2, n = pcall(function() return cs.Name end)
+    if ok2 and type(n) == "string" then
+        n = string.lower(n)
+        for _, pat in ipairs(ACB.config.acNamePatterns or {}) do
+            if string.find(n, pat, 1, true) then return true end
+        end
+    end
+    return false
+end
+
+function ACB.disable() ACB.enabled = false end
+function ACB.enable() ACB.enabled = true end
+genv.__ACB_disable = ACB.disable
+
+if not (hasHookMeta and hasRawMeta) then
+    ACB.enabled = false
+    return "[ACB] Executor lacks hookmetamethod/getrawmetatable; cannot install metamethod hooks. Nothing applied."
+end
+
+-- __namecall: block kicks (on Players) and report/flag remote calls.
+if hasNamecallMethod then
+    local oldNamecall
+    oldNamecall = hookmetamethod(game, "__namecall", wrap(function(self, ...)
+        if ACB.enabled then
+            local ok, method = pcall(getnamecallmethod)
+            if ok and type(method) == "string" then
+                if method == "Kick" then
+                    local okp, isPlayer = pcall(function()
+                        return typeof(self) == "Instance" and self:IsA("Player")
+                    end)
+                    if okp and isPlayer then return end
+                elseif (method == "FireServer" or method == "InvokeServer") and ACB.config.blockReports then
+                    if ACB.reportRemotes[self] or nameLooksReport(self) then
+                        if method == "InvokeServer" then return nil end
+                        return
+                    end
+                end
+            end
+        end
+        return oldNamecall(self, ...)
+    end))
+    ACB.originals.namecall = oldNamecall
+end
+
+-- __index: spoof movement reads to anti-cheat callers only, to the captured
+-- baseline. The player's own scripts keep seeing the real values.
+if ACB.config.spoofMovement and hasCallingScript then
+    local oldIndex
+    oldIndex = hookmetamethod(game, "__index", wrap(function(self, key)
+        if ACB.enabled and MOVEMENT_KEYS[key] then
+            if callerIsAC() then
+                local base = ACB.baselines[self]
+                if base and base[key] ~= nil then
+                    return base[key]
+                end
+            end
+        end
+        return oldIndex(self, key)
+    end))
+    ACB.originals.index = oldIndex
+end
+
+-- Aggressive: disconnect live connections whose function belongs to a detected
+-- anti-cheat script. Best-effort and fully gated on executor support.
+if ACB.config.mode == "aggressive" and hasConnections and hasFuncScript then
+    pcall(function()
+        local RunService = game:GetService("RunService")
+        local signals = { RunService.Heartbeat, RunService.Stepped }
+        pcall(function() table.insert(signals, RunService.RenderStepped) end)
+        for _, sig in ipairs(signals) do
+            local okc, conns = pcall(getconnections, sig)
+            if okc and type(conns) == "table" then
+                for _, conn in ipairs(conns) do
+                    pcall(function()
+                        local fn = conn.Function
+                        if fn then
+                            local cs = getfunctionscript(fn)
+                            if cs and ACB.acScripts[cs] then
+                                if conn.Disable then conn:Disable() else conn.Enabled = false end
+                            end
+                        end
+                    end)
+                end
+            end
+        end
+    end)
+end
+
+ACB.installed = true
+return "[ACB] Installed. mode=" .. tostring(ACB.config.mode)
+    .. " acScripts=" .. tostring(#(ACB.config.acScriptPaths or {}))
+    .. " reportRemotes=" .. tostring(#(ACB.config.reportRemotePaths or {}))
+    .. " spoofMovement=" .. tostring(ACB.config.spoofMovement)
+    .. " blockReports=" .. tostring(ACB.config.blockReports)
+    .. ". Call getgenv().__ACB.disable() to turn it off."
+]==]
+
+g:BindToType("anticheat-bypass",function(i)
+local j=i.target or"auto"
+local k=i.mode=="aggressive"and"aggressive"or"safe"
+
+local l={}
+local m=math.max(5,math.min(tonumber(i.maxScripts)or 20,50))
+
+if j=="auto"then
+local n=0
+local o={}
+pcall(function()
 if type(getscripts)=="function"then
-for o,p in getscripts()do
-if#n>=l*2 then break end
-table.insert(n,p)
+for p,q in getscripts()do
+if#o>=m*2 then break end
+table.insert(o,q)
 end
 end
 end)
 pcall(function()
 if type(getloadedmodules)=="function"then
-for o,p in getloadedmodules()do
-if#n>=l*2 then break end
-table.insert(n,p)
+for p,q in getloadedmodules()do
+if#o>=m*2 then break end
+table.insert(o,q)
 end
 end
 end)
 
-local o={}
-
-for p,q in n do
-if m>=l then break end
+for p,q in o do
+if n>=m then break end
 local r=""
-local s=""
 pcall(function()r=q.Name end)
-s=safeGetFullName(q)
+local s=safeGetFullName(q)
 
 local t=string.lower(r)
 local u=false
@@ -4113,7 +4333,7 @@ end
 
 local v=safeDecompile(q)
 if v then
-m+=1
+n+=1
 if not u then
 for w,x in e do
 if x.severity=="high"and string.find(v,x.pattern,1,true)then
@@ -4122,253 +4342,162 @@ break
 end
 end
 end
-
 if u then
 local w={}
 for x,y in e do
 if string.find(v,y.pattern,1,true)then
-if not w[y.category]then
-w[y.category]={}
-end
-table.insert(w[y.category],y.pattern)
+w[y.category]=true
 end
 end
-
-table.insert(o,{
+table.insert(l,{
 name=r,
 path=s,
-script=q,
 checks=w,
 })
 end
 end
 end
-
-k=o
 end
 
-local l={}
-local m=type(hookmetamethod)=="function"
-local n=type(newcclosure)=="function"
-local o=type(hookfunction)=="function"
-local p=type(setreadonly)=="function"or type(make_writeable)=="function"or type(set_readonly)=="function"
 
-table.insert(l,"-- Anti-Cheat Bypass Script")
-table.insert(l,"-- Detected anti-cheat components: "..tostring(#k))
-table.insert(l,"-- Bypass mode: "..j)
-table.insert(l,"-- Executor capabilities: hookmetamethod="..tostring(m)..", hookfunction="..tostring(o)..", newcclosure="..tostring(n))
-table.insert(l,"")
-
-if#k==0 then
-table.insert(l,"-- No anti-cheat scripts detected by name or source scan.")
-table.insert(l,"-- If you suspect there's an anti-cheat, try scanning with scan-anticheat tool first.")
-table.insert(l,"-- Applying generic protections anyway:")
-table.insert(l,"")
-
-if m then
-table.insert(l,"local mt = getrawmetatable(game)")
-table.insert(l,"local oldNamecall = mt.__namecall")
-table.insert(l,"setreadonly(mt, false)")
-table.insert(l,"hookmetamethod(game, '__namecall', newcclosure(function(self, ...) ")
-table.insert(l,"    local method = getnamecallmethod()")
-table.insert(l,"    local args = {...}")
-table.insert(l,"    if method == 'FireServer' or method == 'InvokeServer' then")
-table.insert(l,"        local remoteName = ''")
-table.insert(l,"        pcall(function() remoteName = self.Name end)")
-table.insert(l,"        local nameLower = string.lower(remoteName)")
-table.insert(l,"        for _, kw in ipairs({'report', 'flag', 'kick', 'ban', 'detect', 'exploit', 'cheat', 'alert', 'webhook'}) do")
-table.insert(l,"            if string.find(nameLower, kw, 1, true) then")
-table.insert(l,"                return -- Block the remote call")
-table.insert(l,"            end")
-table.insert(l,"        end")
-table.insert(l,"    end")
-table.insert(l,"    return oldNamecall(self, ...)")
-table.insert(l,"end))")
-table.insert(l,"setreadonly(mt, true)")
+local n={}
+do
+local o={}
+local p={
+game:GetService"ReplicatedStorage",
+c,
+}
+local q=b.LocalPlayer
+if q then
+table.insert(p,q)
+local r=q:FindFirstChildOfClass"PlayerGui"
+if r then table.insert(p,r)end
 end
-else
-for q,r in k do
-table.insert(l,"-- Bypassing: "..r.name.." ("..r.path..")")
-local s=r.checks.kick~=nil
-local t=r.checks.ban~=nil
-local u=r.checks.speed_check~=nil
-local v=r.checks.position_check~=nil
-local w=r.checks.executor_detect~=nil
-local x=r.checks.remote_report~=nil
-local y=r.checks.velocity_check~=nil
-local z=r.checks.property_check~=nil
-
-if j=="safe"then
-if o then
-table.insert(l,"pcall(function()")
-table.insert(l,"    local s = getscripts and getscripts() or {}")
-table.insert(l,"    for _, script in ipairs(s) do")
-table.insert(l,"        pcall(function()")
-table.insert(l,"            local name = string.lower(script.Name)")
-table.insert(l,"            if name:find('"..string.lower(r.name).."', 1, true) then")
-table.insert(l,"                if script.Disabled ~= nil then script.Disabled = true end")
-table.insert(l,"            end")
-table.insert(l,"        end)")
-table.insert(l,"    end")
-table.insert(l,"end)")
+for r,s in p do
+pcall(function()
+for t,u in s:GetDescendants()do
+if u:IsA"RemoteEvent"or u:IsA"RemoteFunction"then
+local v=string.lower(u.Name)
+for w,x in ipairs{"report","flag","kick","ban","detect","exploit","cheat","log","alert","notify","webhook"}do
+if string.find(v,x,1,true)then
+local y=safeGetFullName(u)
+if not o[y]then
+o[y]=true
+table.insert(n,y)
 end
-
-if s or t then
-table.insert(l,"pcall(function()")
-table.insert(l,"    local player = game.Players.LocalPlayer")
-table.insert(l,"    local mt = getrawmetatable(player)")
-if p then table.insert(l,"    setreadonly(mt, false)")end
-table.insert(l,"    local oldIndex = mt.__index")
-if m and n then
-table.insert(l,"    hookmetamethod(player, '__index', newcclosure(function(self, key)")
-table.insert(l,"        return oldIndex(self, key)")
-table.insert(l,"    end))")
-table.insert(l,"    local oldNamecall = mt.__namecall")
-table.insert(l,"    hookmetamethod(game, '__namecall', newcclosure(function(self, ...)")
-table.insert(l,"        local method = getnamecallmethod()")
-table.insert(l,"        if method == 'Kick' then return nil end")
-table.insert(l,"        return oldNamecall(self, ...)")
-table.insert(l,"    end))")
+break
 end
-if p then table.insert(l,"    setreadonly(mt, true)")end
-table.insert(l,"end)")
 end
-
-if u or v or y then
-table.insert(l,"pcall(function()")
-table.insert(l,"    local player = game.Players.LocalPlayer")
-table.insert(l,"    local char = player.Character or player.CharacterAdded:Wait()")
-table.insert(l,"    local humanoid = char:WaitForChild('Humanoid')")
-if m and n then
-table.insert(l,"    local mt = getrawmetatable(humanoid)")
-if p then table.insert(l,"    setreadonly(mt, false)")end
-table.insert(l,"    local oldIndex = mt.__index")
-table.insert(l,"    hookmetamethod(humanoid, '__index', newcclosure(function(self, key)")
-table.insert(l,"        if key == 'WalkSpeed' or key == 'JumpPower' or key == 'JumpHeight' then")
-table.insert(l,"            return 16 -- Return default WalkSpeed")
-table.insert(l,"        end")
-table.insert(l,"        if key == 'HipHeight' then return 2 end")
-table.insert(l,"        return oldIndex(self, key)")
-table.insert(l,"    end))")
-if p then table.insert(l,"    setreadonly(mt, true)")end
 end
-table.insert(l,"end)")
 end
-
-if w then
-table.insert(l,"pcall(function()")
-table.insert(l,"    getgenv().identifyexecutor = function() return 'Roblox' end")
-table.insert(l,"    getgenv().getrenv = function() return {} end")
-table.insert(l,"    getgenv().getgc = function() return {} end")
-if o and n then
-table.insert(l,"    hookfunction(getfenv, newcclosure(function() return setmetatable({}, {__index = function() return function() end end}) end))")
-end
-table.insert(l,"end)")
-end
-
-if x then
-if m and n then
-table.insert(l,"pcall(function()")
-table.insert(l,"    local mt = getrawmetatable(game)")
-if p then table.insert(l,"    setreadonly(mt, false)")end
-table.insert(l,"    local oldNamecall = mt.__namecall")
-table.insert(l,"    hookmetamethod(game, '__namecall', newcclosure(function(self, ...)")
-table.insert(l,"        local method = getnamecallmethod()")
-table.insert(l,"        if method == 'FireServer' or method == 'InvokeServer' then")
-table.insert(l,"            local remoteName = ''")
-table.insert(l,"            pcall(function() remoteName = self.Name end)")
-table.insert(l,"            local nameLower = string.lower(remoteName)")
-table.insert(l,"            for _, kw in ipairs({'report', 'flag', 'kick', 'ban', 'detect', 'exploit', 'cheat', 'alert', 'webhook', 'log'}) do")
-table.insert(l,"                if string.find(nameLower, kw, 1, true) then")
-table.insert(l,"                    return -- Block report")
-table.insert(l,"                end")
-table.insert(l,"            end")
-table.insert(l,"        end")
-table.insert(l,"        return oldNamecall(self, ...)")
-table.insert(l,"    end))")
-if p then table.insert(l,"    setreadonly(mt, true)")end
-table.insert(l,"end)")
+end)
 end
 end
 
-if z then
-table.insert(l,"pcall(function()")
-table.insert(l,"    local player = game.Players.LocalPlayer")
-table.insert(l,"    local char = player.Character")
-if m and n then
-table.insert(l,"    if char then")
-table.insert(l,"    local hrp = char:FindFirstChild('HumanoidRootPart')")
-table.insert(l,"    if hrp then")
-table.insert(l,"        local mt = getrawmetatable(hrp)")
-if p then table.insert(l,"        setreadonly(mt, false)")end
-table.insert(l,"        local oldIndex = mt.__index")
-table.insert(l,"        hookmetamethod(hrp, '__index', newcclosure(function(self, key)")
-table.insert(l,"            if key == 'CFrame' or key == 'Position' then")
-table.insert(l,"                -- Return last known good position to fool checks")
-table.insert(l,"                return oldIndex(self, key)")
-table.insert(l,"            end")
-table.insert(l,"            if key == 'AssemblyLinearVelocity' or key == 'AssemblyAngularVelocity' then")
-table.insert(l,"                return Vector3.zero")
-table.insert(l,"            end")
-table.insert(l,"            return oldIndex(self, key)")
-table.insert(l,"        end))")
-if p then table.insert(l,"        setreadonly(mt, true)")end
-table.insert(l,"    end")
-table.insert(l,"    end")
-end
-table.insert(l,"end)")
-end
-elseif j=="aggressive"then
-table.insert(l,"pcall(function()")
-if o then
-table.insert(l,"    local s = getscripts and getscripts() or {}")
-table.insert(l,"    for _, script in ipairs(s) do")
-table.insert(l,"        pcall(function()")
-table.insert(l,"            local name = string.lower(script.Name)")
-table.insert(l,"            if name:find('"..string.lower(r.name).."', 1, true) then")
-table.insert(l,"                if script.Disabled ~= nil then script.Disabled = true end")
-table.insert(l,"            end")
-table.insert(l,"        end)")
-table.insert(l,"    end")
-end
-table.insert(l,"end)")
-end
 
-table.insert(l,"")
+local o=false
+local p=(#l==0)or(#n>0)
+local q={}
+for r,s in l do
+table.insert(q,s.path)
+if s.checks.speed_check or s.checks.position_check or s.checks.movement_check
+or s.checks.velocity_check or s.checks.jump_check then
+o=true
+end
+if s.checks.remote_report or s.checks.kick or s.checks.ban then
+p=true
 end
 end
 
-table.insert(l,"")
-table.insert(l,"-- Bypass applied. Monitor for kicks/bans and adjust if needed.")
 
-local q=table.concat(l,"\n")
+local r={
+hookmetamethod=type(hookmetamethod)=="function",
+hookfunction=type(hookfunction)=="function",
+newcclosure=type(newcclosure)=="function",
+getrawmetatable=type(getrawmetatable)=="function",
+getnamecallmethod=type(getnamecallmethod)=="function",
+getcallingscript=type(getcallingscript)=="function",
+getconnections=type(getconnections)=="function",
+getfunctionscript=type(getfunctionscript)=="function",
+}
+
+
+local function qstr(s)
+s=string.gsub(tostring(s),"\\","\\\\")
+s=string.gsub(s,'"','\\"')
+s=string.gsub(s,"\n","\\n")
+s=string.gsub(s,"\r","")
+return'"'..s..'"'
+end
+local function arr(s)
+local t={}
+for u,v in ipairs(s)do
+table.insert(t,qstr(v))
+end
+return"{ "..table.concat(t,", ").." }"
+end
+
+local s={}
+for t,u in d do
+table.insert(s,u)
+end
+
+local t="{\n"
+.."  mode = "..qstr(k)..",\n"
+.."  spoofMovement = "..tostring(o)..",\n"
+.."  blockReports = "..tostring(p)..",\n"
+.."  acScriptPaths = "..arr(q)..",\n"
+.."  acNamePatterns = "..arr(s)..",\n"
+.."  reportRemotePaths = "..arr(n)..',\n}'
+
+
+local u="-- Anti-Cheat Bypass (client-side). Review before executing.\n"
+.."-- Detected AC scripts: "..tostring(#q)
+.." | report remotes: "..tostring(#n)
+.." | mode: "..k.."\n"
+.."local CONFIG = "..t.."\n"
+..h
+
+local v={
+"Client hooks cannot defeat server-side validation; if the server recomputes speed/position or validates remotes, these hooks will not help.",
+"Movement spoofing only runs when getcallingscript is available, and only lies to anti-cheat callers using the baseline captured at install - crank values AFTER running this so the baseline stays legit.",
+"Report-remote blocking matches detected remotes by reference plus a name-keyword fallback; obfuscated/renamed report remotes may be missed - confirm with remote-spy.",
+"Re-running this re-arms the same install instead of stacking hooks. Turn it off in-game with getgenv().__ACB.disable().",
+}
+if not r.hookmetamethod or not r.getrawmetatable then
+table.insert(v,"WARNING: this executor lacks hookmetamethod/getrawmetatable; the script will no-op. A different executor is required.")
+end
+if o and not r.getcallingscript then
+table.insert(v,"WARNING: movement checks were detected but getcallingscript is unavailable, so movement spoofing is disabled to avoid breaking the player's own reads.")
+end
+if k=="aggressive"and(not r.getconnections or not r.getfunctionscript)then
+table.insert(v,"NOTE: aggressive disconnect needs getconnections + getfunctionscript; unavailable here, so aggressive falls back to the hook-based bypass only.")
+end
 
 return{
-bypassCode=q,
-detectedCount=#k,
+bypassCode=u,
+detectedCount=#l,
 detectedComponents=(function()
-local r={}
-for s,t in k do
-local u={}
-for v,w in t.checks do
-table.insert(u,v)
+local w={}
+for x,y in l do
+local z={}
+for A,B in y.checks do
+table.insert(z,A)
 end
-table.insert(r,{
-name=t.name,
-path=t.path,
-checks=u,
-})
+table.insert(w,{name=y.name,path=y.path,checks=z})
 end
-return r
+return w
 end)(),
-executorCapabilities={
-hookmetamethod=m,
-hookfunction=o,
-newcclosure=n,
-setreadonly=p,
+reportRemotes=n,
+executorCapabilities=r,
+mode=k,
+applied={
+spoofMovement=o and r.getcallingscript or false,
+blockReports=p,
+aggressiveDisconnect=k=="aggressive"and r.getconnections and r.getfunctionscript or false,
 },
-mode=j,
-warning="Review the bypass code before executing. Some anti-cheat systems are server-side and cannot be bypassed from the client. If the anti-cheat uses server-side validation, client hooks may not be sufficient.",
+notes=v,
+warning="Review the bypass code before executing. Server-side anti-cheat cannot be bypassed from the client.",
 }
 end)
 
