@@ -40,6 +40,7 @@ import registerListRobloxWindows from "./impl/windows/list-roblox-windows.js";
 import registerResearchGame from "./impl/research/research-game.js";
 import registerOrient from "./impl/inspection/orient.js";
 import registerDescribeScreen from "./impl/inspection/describe-screen.js";
+import registerTaskLoop from "./impl/task/task.js";
 import registerRememberGame from "./impl/knowledge/remember-game.js";
 import registerRecallGame from "./impl/knowledge/recall-game.js";
 export function registerAllTools(server: McpServer): void {
@@ -84,6 +85,7 @@ export function registerAllTools(server: McpServer): void {
     registerResearchGame(server);
     registerOrient(server);
     registerDescribeScreen(server);
+    registerTaskLoop(server);
     registerRememberGame(server);
     registerRecallGame(server);
 }

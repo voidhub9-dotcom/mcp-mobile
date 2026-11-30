@@ -16,6 +16,8 @@ const SERVER_OPTIONS = {
         "## Start here (saves you many calls)",
         "0. Call orient FIRST on any new task. It returns the whole first look in one shot — game identity, executor capabilities, player state, detected systems, visible GUIs — PLUS any knowledge saved from earlier sessions and suggested next steps. Do NOT make separate get-game-info / get-player-state / find-game-systems / get-game-guis calls when orient already gave you that; only re-run an individual probe when you need that one section in full.",
         "",
+        "0b. For a multi-step job (auto-farm, reach a quest, a build-and-verify task), run it as a loop: task-begin (goal + iteration budget), then each cycle Plan -> Act -> Observe -> Verify -> task-step, until the goal is verified (task-complete) or the budget is spent (stop and report). task-step enforces the stop conditions so you converge instead of looping forever. Save confirmed findings with remember-game along the way.",
+        "",
         "## Game Flow Discovery (after orient, before writing any automation script)",
         "1. get-game-info — only if you need more game/creator/server detail than orient showed.",
         "2. get-player-state — only if you need the live position/leaderstats/backpack again.",

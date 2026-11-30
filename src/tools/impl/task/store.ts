@@ -1,0 +1,181 @@
+import os from "node:os";
+import path from "node:path";
+import fs from "node:fs/promises";
+import crypto from "node:crypto";
+import { writeJsonAtomic, withFileTransaction } from "../../../shared/atomic-json.js";
+
+// A single persisted "agent loop" per server: Goal -> Plan -> Act -> Observe ->
+// Verify -> (Remember) -> Done, with hard stop conditions (verified exit, or
+// the iteration budget). This gives the AI a backbone that converges and stops
+// instead of looping forever or declaring success early.
+const TASK_FILE = path.join(os.homedir(), ".roblox-mcp", "active-task.json");
+const MAX_STEPS = 200;
+const DEFAULT_MAX_ITERATIONS = 10;
+const ITERATION_CEILING = 100;
+
+export type VerifyResult = "pass" | "fail" | "partial";
+export type TaskStatus = "running" | "done" | "aborted";
+
+export interface TaskStep {
+    n: number;
+    plan?: string;
+    action?: string;
+    observation?: string;
+    verify: VerifyResult;
+    note?: string;
+    at: string;
+}
+
+export interface Task {
+    id: string;
+    goal: string;
+    placeId?: number;
+    createdAt: string;
+    updatedAt: string;
+    maxIterations: number;
+    iteration: number;
+    status: TaskStatus;
+    verifiedExit: boolean;
+    steps: TaskStep[];
+}
+
+function clampIterations(value: unknown): number {
+    const n = Math.floor(Number(value));
+    if (!Number.isFinite(n) || n <= 0)
+        return DEFAULT_MAX_ITERATIONS;
+    return Math.min(n, ITERATION_CEILING);
+}
+
+export async function readActiveTask(): Promise<Task | null> {
+    try {
+        const raw = await fs.readFile(TASK_FILE, "utf8");
+        return JSON.parse(raw) as Task;
+    }
+    catch {
+        return null;
+    }
+}
+
+export async function beginTask(goal: string, maxIterations: unknown, placeId?: number): Promise<Task> {
+    return withFileTransaction(TASK_FILE, async () => {
+        const now = new Date().toISOString();
+        const task: Task = {
+            id: crypto.randomUUID().slice(0, 8),
+            goal: goal.trim(),
+            placeId: placeId && placeId > 0 ? placeId : undefined,
+            createdAt: now,
+            updatedAt: now,
+            maxIterations: clampIterations(maxIterations),
+            iteration: 0,
+            status: "running",
+            verifiedExit: false,
+            steps: [],
+        };
+        await writeJsonAtomic(TASK_FILE, task);
+        return task;
+    });
+}
+
+export interface StepInput {
+    plan?: string;
+    action?: string;
+    observation?: string;
+    verify: VerifyResult;
+    note?: string;
+}
+
+export interface StepOutcome {
+    task: Task;
+    verdict: "continue" | "stop-budget" | "no-task" | "not-running";
+    budgetLeft: number;
+}
+
+export async function addStep(input: StepInput): Promise<StepOutcome> {
+    return withFileTransaction(TASK_FILE, async () => {
+        const task = await readActiveTaskUnlocked();
+        if (!task)
+            return { task: null as unknown as Task, verdict: "no-task", budgetLeft: 0 };
+        if (task.status !== "running")
+            return { task, verdict: "not-running", budgetLeft: 0 };
+        task.iteration += 1;
+        task.steps.push({
+            n: task.iteration,
+            plan: input.plan?.trim() || undefined,
+            action: input.action?.trim() || undefined,
+            observation: input.observation?.trim() || undefined,
+            verify: input.verify,
+            note: input.note?.trim() || undefined,
+            at: new Date().toISOString(),
+        });
+        if (task.steps.length > MAX_STEPS)
+            task.steps = task.steps.slice(task.steps.length - MAX_STEPS);
+        task.updatedAt = new Date().toISOString();
+        const budgetLeft = Math.max(0, task.maxIterations - task.iteration);
+        let verdict: StepOutcome["verdict"] = "continue";
+        if (task.iteration >= task.maxIterations) {
+            task.status = "aborted";
+            verdict = "stop-budget";
+        }
+        await writeJsonAtomic(TASK_FILE, task);
+        return { task, verdict, budgetLeft };
+    });
+}
+
+export async function completeTask(): Promise<Task | null> {
+    return withFileTransaction(TASK_FILE, async () => {
+        const task = await readActiveTaskUnlocked();
+        if (!task)
+            return null;
+        task.status = "done";
+        task.verifiedExit = true;
+        task.updatedAt = new Date().toISOString();
+        await writeJsonAtomic(TASK_FILE, task);
+        return task;
+    });
+}
+
+export async function abortTask(): Promise<Task | null> {
+    return withFileTransaction(TASK_FILE, async () => {
+        const task = await readActiveTaskUnlocked();
+        if (!task)
+            return null;
+        task.status = "aborted";
+        task.updatedAt = new Date().toISOString();
+        await writeJsonAtomic(TASK_FILE, task);
+        return task;
+    });
+}
+
+// Read inside an existing file transaction (no extra lock).
+async function readActiveTaskUnlocked(): Promise<Task | null> {
+    try {
+        const raw = await fs.readFile(TASK_FILE, "utf8");
+        return JSON.parse(raw) as Task;
+    }
+    catch {
+        return null;
+    }
+}
+
+export function formatTask(task: Task, recentSteps = 6): string {
+    const header =
+        `Task ${task.id} [${task.status}${task.verifiedExit ? ", verified" : ""}] — ${task.goal}\n` +
+        `Iteration ${task.iteration}/${task.maxIterations}` +
+        (task.placeId ? ` | place ${task.placeId}` : "");
+    if (task.steps.length === 0)
+        return `${header}\n(no steps recorded yet)`;
+    const shown = task.steps.slice(-recentSteps);
+    const lines = shown.map((s) => {
+        const mark = s.verify === "pass" ? "PASS" : s.verify === "fail" ? "FAIL" : "PARTIAL";
+        const bits = [
+            s.plan ? `plan: ${s.plan}` : null,
+            s.action ? `act: ${s.action}` : null,
+            s.observation ? `obs: ${s.observation}` : null,
+            s.note ? `note: ${s.note}` : null,
+        ].filter(Boolean);
+        return `  #${s.n} [${mark}] ${bits.join(" | ")}`;
+    });
+    const omitted = task.steps.length - shown.length;
+    const head = omitted > 0 ? `${header}\n(${omitted} earlier step(s) omitted)` : header;
+    return `${head}\n${lines.join("\n")}`;
+}
