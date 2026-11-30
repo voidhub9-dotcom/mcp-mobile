@@ -122,6 +122,36 @@ export function SendArbitraryDataToClient(type, data, id, clientId) {
     }
     return requestId;
 }
+// Fan-out: send the same command to several clients, each with its own request id,
+// and collect every client's response. Reuses the per-client dispatch + resolver
+// plumbing so it works from both primary (local registry) and secondary (relay).
+export async function sendToClientsAndCollect(type, data, clientIds, timeoutMs = TOOL_RESPONSE_TIMEOUT) {
+    const dispatched = clientIds.map((clientId) => {
+        const result = SendArbitraryDataToClient(type, data, undefined, clientId);
+        if (result === null)
+            return { clientId, requestId: null, dispatchError: "no-client" };
+        if (result === "INVALID_CLIENT")
+            return { clientId, requestId: null, dispatchError: "invalid-client" };
+        return { clientId, requestId: result };
+    });
+    await Promise.all(dispatched.map(async (entry) => {
+        if (entry.requestId === null)
+            return;
+        entry.response = await GetResponseOfIdFromClient(entry.requestId, timeoutMs);
+    }));
+    return dispatched;
+}
+// Fire-and-forget fan-out: dispatch to every client without awaiting a response.
+export function sendToClientsFireAndForget(type, data, clientIds) {
+    return clientIds.map((clientId) => {
+        const result = SendArbitraryDataToClient(type, data, undefined, clientId);
+        if (result === null)
+            return { clientId, requestId: null, dispatchError: "no-client" };
+        if (result === "INVALID_CLIENT")
+            return { clientId, requestId: null, dispatchError: "invalid-client" };
+        return { clientId, requestId: result };
+    });
+}
 export function handleRobloxResponse(data) {
     if (!data.id)
         return;

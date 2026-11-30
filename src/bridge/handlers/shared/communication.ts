@@ -123,6 +123,42 @@ export function SendArbitraryDataToClient(type: string, data: Record<string, unk
     }
     return requestId;
 }
+export interface ClientCallResult {
+    clientId: string;
+    requestId: string | null;
+    response?: RobloxResponse;
+    dispatchError?: "no-client" | "invalid-client";
+}
+// Fan-out: send the same command to several clients, each with its own request id,
+// and collect every client's response. Reuses the per-client dispatch + resolver
+// plumbing so it works from both primary (local registry) and secondary (relay).
+export async function sendToClientsAndCollect(type: string, data: Record<string, unknown>, clientIds: string[], timeoutMs: number = TOOL_RESPONSE_TIMEOUT): Promise<ClientCallResult[]> {
+    const dispatched: ClientCallResult[] = clientIds.map((clientId) => {
+        const result = SendArbitraryDataToClient(type, data, undefined, clientId);
+        if (result === null)
+            return { clientId, requestId: null, dispatchError: "no-client" as const };
+        if (result === "INVALID_CLIENT")
+            return { clientId, requestId: null, dispatchError: "invalid-client" as const };
+        return { clientId, requestId: result };
+    });
+    await Promise.all(dispatched.map(async (entry) => {
+        if (entry.requestId === null)
+            return;
+        entry.response = await GetResponseOfIdFromClient(entry.requestId, timeoutMs);
+    }));
+    return dispatched;
+}
+// Fire-and-forget fan-out: dispatch to every client without awaiting a response.
+export function sendToClientsFireAndForget(type: string, data: Record<string, unknown>, clientIds: string[]): ClientCallResult[] {
+    return clientIds.map((clientId) => {
+        const result = SendArbitraryDataToClient(type, data, undefined, clientId);
+        if (result === null)
+            return { clientId, requestId: null, dispatchError: "no-client" as const };
+        if (result === "INVALID_CLIENT")
+            return { clientId, requestId: null, dispatchError: "invalid-client" as const };
+        return { clientId, requestId: result };
+    });
+}
 export function handleRobloxResponse(data: RobloxResponse): void {
     if (!data.id)
         return;

@@ -14,4 +14,12 @@ export declare function resetSecondaryState(): void;
 export declare function SendToClient(target: RobloxClient, message: string): void;
 export declare function GetResponseOfIdFromClient(id: string, timeoutMs?: number): Promise<RobloxResponse>;
 export declare function SendArbitraryDataToClient(type: string, data: Record<string, unknown>, id?: string, clientId?: string): DispatchResult;
+export interface ClientCallResult {
+    clientId: string;
+    requestId: string | null;
+    response?: RobloxResponse;
+    dispatchError?: "no-client" | "invalid-client";
+}
+export declare function sendToClientsAndCollect(type: string, data: Record<string, unknown>, clientIds: string[], timeoutMs?: number): Promise<ClientCallResult[]>;
+export declare function sendToClientsFireAndForget(type: string, data: Record<string, unknown>, clientIds: string[]): ClientCallResult[];
 export declare function handleRobloxResponse(data: RobloxResponse): void;

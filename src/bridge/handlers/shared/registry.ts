@@ -294,6 +294,62 @@ export function formatActiveClientListForTool(): string {
     }
     return lines.join("\n");
 }
+// Resolve a set of clients to fan a command out to. With explicit ids, each is
+// matched (exact or unique prefix) and silently skipped if unknown/inactive; the
+// caller is told which ids matched. Without ids, all active clients are used.
+// sameGame restricts the result to clients sharing the reference client's placeId
+// (the pinned/active client, else the most-populated place), so "all 10 in this
+// game" never accidentally includes a client that is somewhere else.
+export function resolveClientGroup(options: {
+    clientIds?: string[];
+    sameGame?: boolean;
+} = {}): { clients: RobloxClient[]; referencePlaceId?: number; unmatched: string[] } {
+    const unmatched: string[] = [];
+    let clients: RobloxClient[];
+    if (options.clientIds && options.clientIds.length > 0) {
+        const seen = new Set<string>();
+        clients = [];
+        for (const raw of options.clientIds) {
+            const entry = findUniqueClientByIdOrPrefix(raw);
+            if (entry && isClientActive(entry) && !seen.has(entry.clientId)) {
+                seen.add(entry.clientId);
+                clients.push(entry);
+            }
+            else if (!entry || !isClientActive(entry)) {
+                unmatched.push(raw);
+            }
+        }
+    }
+    else {
+        clients = getActiveClients();
+    }
+    let referencePlaceId: number | undefined;
+    if (options.sameGame) {
+        const pinnedOrActive = getPinnedClientId() ?? getActiveClientId();
+        const ref = pinnedOrActive ? clientRegistry.get(pinnedOrActive) : undefined;
+        if (ref && isClientActive(ref)) {
+            referencePlaceId = ref.placeId;
+        }
+        else {
+            // Fall back to the most common placeId among the candidate clients.
+            const counts = new Map<number, number>();
+            for (const c of clients)
+                counts.set(c.placeId, (counts.get(c.placeId) ?? 0) + 1);
+            let best: number | undefined;
+            let bestN = -1;
+            for (const [place, n] of counts) {
+                if (n > bestN) {
+                    bestN = n;
+                    best = place;
+                }
+            }
+            referencePlaceId = best;
+        }
+        if (referencePlaceId !== undefined)
+            clients = clients.filter((c) => c.placeId === referencePlaceId);
+    }
+    return { clients, referencePlaceId, unmatched };
+}
 export function resolveTargetClient(clientId?: string): RobloxClient | null {
     if (clientId) {
         const entry = findUniqueClientByIdOrPrefix(clientId);

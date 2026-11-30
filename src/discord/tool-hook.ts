@@ -9,7 +9,9 @@ import { STAGE_TEXT, clearStaleSessionOnStartup, clearUserPresence, getPresenceS
 const STAGE_BY_TOOL: Record<string, PresenceStage | "keep"> = {
     "execute": "building",
     "execute-file": "building",
+    "broadcast-execute": "building",
     "get-data-by-code": "testing",
+    "broadcast-get-data": "testing",
     "get-console-output": "testing",
     "click-button": "testing",
     "type-text-box": "testing",
@@ -35,6 +37,8 @@ const STAGE_BY_TOOL: Record<string, PresenceStage | "keep"> = {
     "server-hop": "hopping",
     "list-clients": "keep",
     "set-active-client": "keep",
+    "pin-client": "keep",
+    "unpin-client": "keep",
     "get-client-capabilities": "keep",
     "get-connector-health": "keep",
     "get-loadstring": "keep",

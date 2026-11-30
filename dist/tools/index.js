@@ -1,6 +1,7 @@
 import registerSetActiveClient from "./impl/clients/set-active-client.js";
 import registerPinClient from "./impl/clients/pin-client.js";
 import registerUnpinClient from "./impl/clients/unpin-client.js";
+import registerBroadcast from "./impl/clients/broadcast.js";
 import registerListClients from "./impl/clients/list-clients.js";
 import registerGetClientCapabilities from "./impl/clients/get-client-capabilities.js";
 import registerGetConnectorHealth from "./impl/clients/get-connector-health.js";
@@ -40,6 +41,7 @@ export function registerAllTools(server) {
     registerSetActiveClient(server);
     registerPinClient(server);
     registerUnpinClient(server);
+    registerBroadcast(server);
     registerListClients(server);
     registerGetClientCapabilities(server);
     registerGetConnectorHealth(server);

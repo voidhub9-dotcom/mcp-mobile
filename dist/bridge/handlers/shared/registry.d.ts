@@ -45,4 +45,12 @@ export declare function getClientMonitoring(client: RobloxClient, now?: number):
 export declare function getClientIdByWs(ws: WebSocket): string | undefined;
 export declare function getActiveClients(): RobloxClient[];
 export declare function formatActiveClientListForTool(): string;
+export declare function resolveClientGroup(options?: {
+    clientIds?: string[];
+    sameGame?: boolean;
+}): {
+    clients: RobloxClient[];
+    referencePlaceId?: number;
+    unmatched: string[];
+};
 export declare function resolveTargetClient(clientId?: string): RobloxClient | null;
