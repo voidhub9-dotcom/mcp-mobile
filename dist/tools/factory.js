@@ -1,5 +1,5 @@
 import { GetResponseOfIdFromClient, SendArbitraryDataToClient, getInstanceRole, } from "../bridge/handlers/shared/communication.js";
-import { getActiveClientId, resolveTargetClient } from "../bridge/handlers/shared/registry.js";
+import { getRoutingClientId, resolveTargetClient } from "../bridge/handlers/shared/registry.js";
 import { BASE_URL, WS_PORT } from "../config.js";
 import { INVALID_CLIENT_ERROR, NO_CLIENT_ERROR } from "./errors.js";
 export const DEFAULT_TOOL_OUTPUT_CHAR_LIMIT = 6000;
@@ -16,7 +16,7 @@ function getPrimaryBaseUrl() {
 export async function relayToolToApi(type, params, timeoutMs = 60000, outputOptions = {}) {
     const primaryBase = getPrimaryBaseUrl();
     const toolUrl = primaryBase + "/api/tool";
-    const activeClientId = getActiveClientId();
+    const activeClientId = getRoutingClientId();
     try {
         const resp = await fetch(toolUrl, {
             method: "POST",
@@ -86,7 +86,7 @@ export function toolTextResponse(text, options = {}, isError = false) {
 }
 export function clientStampPrefix() {
     try {
-        const clientId = getActiveClientId();
+        const clientId = getRoutingClientId();
         const target = resolveTargetClient(clientId);
         if (!target)
             return "";
@@ -109,7 +109,7 @@ export function describeResponse(response) {
         : serialized;
 }
 export async function sendAndWait(options) {
-    const callId = SendArbitraryDataToClient(options.type, options.data, undefined, getActiveClientId());
+    const callId = SendArbitraryDataToClient(options.type, options.data, undefined, getRoutingClientId());
     if (callId === null)
         return NO_CLIENT_ERROR;
     if (callId === "INVALID_CLIENT")
@@ -138,7 +138,7 @@ export async function sendAndWait(options) {
     });
 }
 export function sendFireAndForget(options) {
-    const callId = SendArbitraryDataToClient(options.type, options.data, undefined, getActiveClientId());
+    const callId = SendArbitraryDataToClient(options.type, options.data, undefined, getRoutingClientId());
     if (callId === null)
         return NO_CLIENT_ERROR;
     if (callId === "INVALID_CLIENT")

@@ -10,6 +10,11 @@ export const HTTP_CLIENT_ACTIVE_GRACE_MS = Math.max(HTTP_POLL_TIMEOUT * 4, 45_00
 const HTTP_CLIENT_RETENTION_MS = Math.max(HTTP_CLIENT_ACTIVE_GRACE_MS * 4, 180_000);
 let activeClientId: string | undefined = undefined;
 let activeClientIsRemote = false;
+// Pin: when set, EVERY tool call is routed to this client only. The server never
+// silently falls back to another client (e.g. one in a different game) while a pin
+// is held; if the pinned client is gone, calls fail loudly instead of switching.
+let pinnedClientId: string | undefined = undefined;
+let pinnedClientIsRemote = false;
 function isClientActive(entry: RobloxClient): boolean {
     if (entry.transport === "ws") {
         return Boolean(entry.ws && entry.ws.readyState === WebSocket.OPEN);
@@ -80,12 +85,43 @@ export function setActiveClientId(clientId: string, options: {
     activeClientId = clientId;
     activeClientIsRemote = options.remote === true;
 }
+export function setPinnedClientId(clientId: string, options: {
+    remote?: boolean;
+} = {}): void {
+    pinnedClientId = clientId;
+    pinnedClientIsRemote = options.remote === true;
+    // Pinning also selects the client, so single-client tools agree with routing.
+    activeClientId = clientId;
+    activeClientIsRemote = options.remote === true;
+}
+export function clearPinnedClient(): string | undefined {
+    const previous = pinnedClientId;
+    pinnedClientId = undefined;
+    pinnedClientIsRemote = false;
+    return previous;
+}
+export function isClientPinned(): boolean {
+    return pinnedClientId !== undefined;
+}
+// The pinned client id, if any. Returned even when the client is not currently
+// active so callers can report "pinned client is gone" instead of routing elsewhere.
+export function getPinnedClientId(): string | undefined {
+    return pinnedClientId;
+}
+// Id that tool calls should route to: a held pin wins over the active selection.
+export function getRoutingClientId(): string | undefined {
+    if (pinnedClientId !== undefined)
+        return pinnedClientId;
+    return getActiveClientId();
+}
 export function resetRegistry(): void {
     for (const clientId of [...clientRegistry.keys()])
         removeClient(clientId, "reset");
     wsToClientId.clear();
     activeClientId = undefined;
     activeClientIsRemote = false;
+    pinnedClientId = undefined;
+    pinnedClientIsRemote = false;
 }
 export function registerClient(info: {
     username: string;
@@ -241,15 +277,22 @@ export function formatActiveClientListForTool(): string {
         return "No Roblox clients are currently connected.";
     }
     const selectedClientId = getActiveClientId();
-    return active
+    const lines = active
         .map((c) => {
-        const marker = c.clientId === selectedClientId ? "* " : "  ";
+        // Pin takes precedence in the marker so the AI sees what it is locked to.
+        const marker = c.clientId === pinnedClientId ? "PIN " : c.clientId === selectedClientId ? "*   " : "    ";
         return (`${marker}${c.clientId} | ${c.username ?? "?"} @ ${c.placeName ?? c.placeId} ` +
             `(place=${c.placeId} job=${c.jobId} ${c.transport}` +
             (c.mobile ? ` mobile=${c.executor ?? "unknown"}/${c.platform ?? "unknown"}` : ``) +
             `)`);
-    })
-        .join("\n");
+    });
+    if (pinnedClientId) {
+        const pinnedLive = active.some((c) => c.clientId === pinnedClientId);
+        lines.push(pinnedLive
+            ? `\n[pinned to ${pinnedClientId} — all tool calls route here until unpin-client]`
+            : `\n[pinned to ${pinnedClientId}, but that client is NOT currently connected — tool calls will fail until it reconnects or you unpin-client]`);
+    }
+    return lines.join("\n");
 }
 export function resolveTargetClient(clientId?: string): RobloxClient | null {
     if (clientId) {

@@ -6,6 +6,13 @@ export declare function getActiveClientId(): string | undefined;
 export declare function setActiveClientId(clientId: string, options?: {
     remote?: boolean;
 }): void;
+export declare function setPinnedClientId(clientId: string, options?: {
+    remote?: boolean;
+}): void;
+export declare function clearPinnedClient(): string | undefined;
+export declare function isClientPinned(): boolean;
+export declare function getPinnedClientId(): string | undefined;
+export declare function getRoutingClientId(): string | undefined;
 export declare function resetRegistry(): void;
 export declare function registerClient(info: {
     username: string;

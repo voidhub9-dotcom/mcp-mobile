@@ -1,5 +1,5 @@
 import { GetResponseOfIdFromClient, SendArbitraryDataToClient, getInstanceRole, } from "../bridge/handlers/shared/communication.js";
-import { getActiveClientId, resolveTargetClient } from "../bridge/handlers/shared/registry.js";
+import { getRoutingClientId, resolveTargetClient } from "../bridge/handlers/shared/registry.js";
 import { RobloxResponse } from "../bridge/types.js";
 import { BASE_URL, WS_PORT } from "../config.js";
 import { INVALID_CLIENT_ERROR, NO_CLIENT_ERROR } from "./errors.js";
@@ -17,7 +17,7 @@ function getPrimaryBaseUrl(): string {
 export async function relayToolToApi(type: string, params: Record<string, unknown>, timeoutMs: number = 60000, outputOptions: ToolOutputOptions = {}): Promise<ToolTextResponse> {
     const primaryBase = getPrimaryBaseUrl();
     const toolUrl = primaryBase + "/api/tool";
-    const activeClientId = getActiveClientId();
+    const activeClientId = getRoutingClientId();
     try {
         const resp = await fetch(toolUrl, {
             method: "POST",
@@ -100,7 +100,7 @@ export function toolTextResponse(text: string, options: ToolOutputOptions = {}, 
 }
 export function clientStampPrefix(): string {
     try {
-        const clientId = getActiveClientId();
+        const clientId = getRoutingClientId();
         const target = resolveTargetClient(clientId);
         if (!target)
             return "";
@@ -134,7 +134,7 @@ export interface SendAndWaitOptions {
     stampClient?: boolean;
 }
 export async function sendAndWait(options: SendAndWaitOptions): Promise<ToolTextResponse> {
-    const callId = SendArbitraryDataToClient(options.type, options.data, undefined, getActiveClientId());
+    const callId = SendArbitraryDataToClient(options.type, options.data, undefined, getRoutingClientId());
     if (callId === null)
         return NO_CLIENT_ERROR;
     if (callId === "INVALID_CLIENT")
@@ -168,7 +168,7 @@ export interface FireAndForgetOptions {
     successMessage: string;
 }
 export function sendFireAndForget(options: FireAndForgetOptions): ToolTextResponse {
-    const callId = SendArbitraryDataToClient(options.type, options.data, undefined, getActiveClientId());
+    const callId = SendArbitraryDataToClient(options.type, options.data, undefined, getRoutingClientId());
     if (callId === null)
         return NO_CLIENT_ERROR;
     if (callId === "INVALID_CLIENT")

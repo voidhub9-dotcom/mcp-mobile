@@ -1,5 +1,5 @@
 import { GetResponseOfIdFromClient, SendArbitraryDataToClient, } from "../../../bridge/handlers/shared/communication.js";
-import { resolveTargetClient, setActiveClientId, } from "../../../bridge/handlers/shared/registry.js";
+import { getRoutingClientId, resolveTargetClient, setActiveClientId, } from "../../../bridge/handlers/shared/registry.js";
 import { getScriptSourceIndex, } from "../../../bridge/handlers/shared/script-source-store.js";
 import { loadSemanticSettings, validateSemanticSettings } from "../../../semantic/settings.js";
 import { semanticIndexReadyMessage, semanticPartialIndexWarning, } from "../../../semantic/index-status.js";
@@ -72,7 +72,9 @@ export async function POST(req, res) {
         const { type, clientId, ...params } = body;
         if (!type)
             return jsonErr(res, "Missing 'type' field.");
-        const target = resolveTargetClient(clientId);
+        // When the caller gives no clientId, honour a held pin instead of the
+        // generic "last client" fallback so dashboard/relay calls stay on the pin.
+        const target = resolveTargetClient(clientId ?? getRoutingClientId());
         if (!target)
             return jsonErr(res, "No active client found.");
         if (clientId)

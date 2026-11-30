@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { WebSocket } from "ws";
 import { TOOL_RESPONSE_TIMEOUT } from "../../../config.js";
-import { getActiveClients, resolveTargetClient } from "./registry.js";
+import { getActiveClients, getPinnedClientId, resolveTargetClient } from "./registry.js";
 const MAX_PENDING_HTTP_COMMANDS = 100;
 let instanceRole = "primary";
 export function getInstanceRole() {
@@ -81,6 +81,13 @@ export function GetResponseOfIdFromClient(id, timeoutMs = TOOL_RESPONSE_TIMEOUT)
     });
 }
 export function SendArbitraryDataToClient(type, data, id, clientId) {
+    // A held pin is authoritative: never broadcast or fall back to another client
+    // while pinned, even if a caller forgot to pass the routing client id.
+    if (clientId === undefined) {
+        const pinned = getPinnedClientId();
+        if (pinned !== undefined)
+            clientId = pinned;
+    }
     if (instanceRole === "secondary") {
         if (!relaySocket || relaySocket.readyState !== WebSocket.OPEN)
             return null;

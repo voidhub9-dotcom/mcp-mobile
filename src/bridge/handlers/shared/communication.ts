@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { WebSocket } from "ws";
 import { TOOL_RESPONSE_TIMEOUT } from "../../../config.js";
 import type { DispatchResult, InstanceRole, RobloxClient, RobloxResponse, ResponseResolver, } from "../../types.js";
-import { getActiveClients, resolveTargetClient } from "./registry.js";
+import { getActiveClients, getPinnedClientId, resolveTargetClient } from "./registry.js";
 const MAX_PENDING_HTTP_COMMANDS = 100;
 let instanceRole: InstanceRole = "primary";
 export function getInstanceRole(): InstanceRole {
@@ -82,6 +82,13 @@ export function GetResponseOfIdFromClient(id: string, timeoutMs: number = TOOL_R
     });
 }
 export function SendArbitraryDataToClient(type: string, data: Record<string, unknown>, id?: string, clientId?: string): DispatchResult {
+    // A held pin is authoritative: never broadcast or fall back to another client
+    // while pinned, even if a caller forgot to pass the routing client id.
+    if (clientId === undefined) {
+        const pinned = getPinnedClientId();
+        if (pinned !== undefined)
+            clientId = pinned;
+    }
     if (instanceRole === "secondary") {
         if (!relaySocket || relaySocket.readyState !== WebSocket.OPEN)
             return null;

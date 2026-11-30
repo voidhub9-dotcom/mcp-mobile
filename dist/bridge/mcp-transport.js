@@ -49,7 +49,6 @@ export function createSession() {
     const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: () => crypto.randomUUID(),
         enableJsonResponse: true,
-        keepAliveMs: 5000,
         onsessioninitialized: (sessionId) => {
             session.createdAt = Date.now();
             sessions.set(sessionId, session);

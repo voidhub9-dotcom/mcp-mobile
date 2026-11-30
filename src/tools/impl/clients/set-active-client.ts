@@ -3,7 +3,7 @@ import crypto from "crypto";
 import { WebSocket } from "ws";
 import { z } from "zod";
 import { getInstanceRole, getRelaySocket, GetResponseOfIdFromClient, } from "../../../bridge/handlers/shared/communication.js";
-import { resolveTargetClient, setActiveClientId } from "../../../bridge/handlers/shared/registry.js";
+import { getPinnedClientId, resolveTargetClient, setActiveClientId } from "../../../bridge/handlers/shared/registry.js";
 import { toolTextResponse } from "../../factory.js";
 import { NO_CLIENT_ERROR } from "../../errors.js";
 export default function register(server: McpServer): void {
@@ -39,6 +39,11 @@ export default function register(server: McpServer): void {
         const target = resolveTargetClient(normalizedClientId);
         if (!target) {
             return toolTextResponse(`Invalid or inactive client ID: ${normalizedClientId}. Use list-clients to get active client IDs.`, {}, true);
+        }
+        const pinned = getPinnedClientId();
+        if (pinned && pinned !== target.clientId) {
+            return toolTextResponse(`A client is currently pinned (${pinned}); tool calls stay locked to it. ` +
+                `Call unpin-client first if you want to switch to ${target.clientId}.`, {}, true);
         }
         setActiveClientId(target.clientId);
         return {
