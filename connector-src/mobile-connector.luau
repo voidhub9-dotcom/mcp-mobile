@@ -133,6 +133,9 @@ CheckCap("keypress", function() return type(keypress) == "function" end)
 CheckCap("screenshot", function() return type(screenshot) == "function" end)
 CheckCap("takescreenshot", function() return type(takescreenshot) == "function" end)
 CheckCap("screenshot_protocol", function() return type(http_get) == "function" end)
+CheckCap("getscreenshot", function() return type(getscreenshot) == "function" end)
+CheckCap("capturescreen", function() return type(capturescreen) == "function" end)
+CheckCap("MCP_ScreenshotFn", function() return type(getgenv) == "function" and type(getgenv().MCP_ScreenshotFn) == "function" end)
 
 ExecutorName = DetectExecutor()
 DetectPlatform()
@@ -794,51 +797,65 @@ Callbacks["client-screenshot"] = function(data)
     local screenshotData = nil
     local format = "png"
 
-    if type(screenshot) == "function" then
-        local ok, result = pcall(screenshot)
-        if ok and type(result) == "string" and #result > 0 then
-            screenshotData = result
-        end
-    elseif type(takescreenshot) == "function" then
-        local ok, result = pcall(takescreenshot)
-        if ok and type(result) == "string" and #result > 0 then
-            screenshotData = result
+    -- Passing an undefined global (e.g. delta_screenshot) is just nil, and this
+    -- avoids the array-with-nil-holes pitfall that ipairs would stop on.
+    local function tryCapture(fn)
+        if screenshotData or type(fn) ~= "function" then return end
+        local ok, res = pcall(fn)
+        if ok and type(res) == "string" and #res > 0 then
+            screenshotData = res
         end
     end
 
+    -- 1) User-supplied hook (set before loading the connector).
+    tryCapture(getgenv and getgenv().MCP_ScreenshotFn)
+    -- 2) Every known executor capture function (desktop + mobile).
+    tryCapture(screenshot)
+    tryCapture(takescreenshot)
+    tryCapture(getscreenshot)
+    tryCapture(capturescreen)
+    tryCapture(delta_screenshot)
+    if type(syn) == "table" then tryCapture(syn.screenshot) end
+
+    -- 3) File-write executors: capture writes a file, read it back.
     if not screenshotData and type(writefile) == "function" and type(readfile) == "function" then
         local tempPath = "mcp_screenshot_temp.png"
         pcall(function()
-            if type(screenshot) == "function" then
-                local data2 = screenshot()
-                if data2 then
-                    writefile(tempPath, data2)
+            local function tryFile(fn)
+                if screenshotData or type(fn) ~= "function" then return end
+                local fileData = fn()
+                if fileData then
+                    writefile(tempPath, fileData)
                     screenshotData = readfile(tempPath)
                 end
             end
+            tryFile(screenshot)
+            tryFile(takescreenshot)
+            tryFile(getscreenshot)
+            tryFile(capturescreen)
         end)
         pcall(function()
-            if isfile and isfile(tempPath) then
-                delfile(tempPath)
-            end
+            if isfile and isfile(tempPath) then delfile(tempPath) end
         end)
     end
 
-    if not screenshotData then
-        local ok, result = pcall(function()
-            if Capabilities.http_get then
-                return HTTPGet("screenshot://capture")
+    -- 4) Custom URI schemes (some cloud/mobile executors).
+    if not screenshotData and type(HTTPGet) == "function" then
+        local schemes = { "screenshot://capture", "vsphone://screenshot", "delta://screenshot" }
+        for _, uri in ipairs(schemes) do
+            if not screenshotData then
+                local ok, res = pcall(HTTPGet, uri)
+                if ok and type(res) == "string" and #res > 100 then
+                    screenshotData = res
+                end
             end
-        end)
-        if ok and type(result) == "string" and #result > 100 then
-            screenshotData = result
         end
     end
 
     if not screenshotData then
         return HttpService:JSONEncode({
-            error = "Client-side screenshot is not supported by this executor.",
-            success = false
+            error = "Client-side screenshot is not supported by this executor. Set getgenv().MCP_ScreenshotFn = function() return <base64 png> end before loading the connector to add support.",
+            success = false,
         })
     end
 
@@ -851,12 +868,39 @@ Callbacks["client-screenshot"] = function(data)
         base64Data = "data:image/" .. format .. ";base64," .. base64_encode(screenshotData)
     end
 
+    -- Upload to paste-void so the (possibly large) image comes back as a small
+    -- URL instead of pushing full base64 through the mobile bridge, which is a
+    -- common reason mobile screenshots fail. API accepts a data URI directly.
+    local uploadOk, uploadResp = pcall(function()
+        return HTTPRequest({
+            Url = "https://pastevoid.lovable.app/api/upload-image",
+            Method = "POST",
+            Headers = { ["Content-Type"] = "application/json" },
+            Body = HttpService:JSONEncode({ image = base64Data }),
+        })
+    end)
+    if uploadOk and uploadResp and uploadResp.Body then
+        local ok, parsed = pcall(function() return HttpService:JSONDecode(uploadResp.Body) end)
+        if ok and type(parsed) == "table" then
+            local url = parsed.directUrl or parsed.rawUrl or parsed.imageUrl or parsed.url
+            if url then
+                return HttpService:JSONEncode({
+                    imageUrl = url,
+                    mimeType = "image/" .. format,
+                    success = true,
+                    width = maxWidth,
+                    source = "client-upload",
+                })
+            end
+        end
+    end
+
     return HttpService:JSONEncode({
         imageBase64 = base64Data,
         mimeType = "image/" .. format,
         success = true,
         width = maxWidth,
-        source = "client"
+        source = "client",
     })
 end
 
