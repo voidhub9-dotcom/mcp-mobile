@@ -1,8 +1,32 @@
 import { z } from "zod";
 import { sendAndWait, clientStampPrefix } from "../../factory.js";
 import { maxOutputCharsSchema } from "../../schemas.js";
-import { isSupported as osScreenshotSupported, performScreenshot } from "../../../platform/windows-screenshot.js";
+import { describeScreenshotEnvironment, isSupported as osScreenshotSupported, performScreenshot } from "../../../platform/windows-screenshot.js";
+import { getRoutingClientId, resolveTargetClient } from "../../../bridge/handlers/shared/registry.js";
 import { exportImageToPasteVoid } from "../../../shared/paste-void.js";
+// On failure, explain exactly why on THIS setup and how to fix it, instead of a
+// generic "not supported". Covers the common PC case: server off the Windows box
+// (no OS capture) + an executor with no screenshot function.
+export function buildScreenshotDiagnosis() {
+    const target = resolveTargetClient(getRoutingClientId());
+    const execName = target?.executor ? `executor "${target.executor}"` : "this executor";
+    const caps = target?.capabilities ?? {};
+    const shotCaps = ["screenshot", "takescreenshot", "screenshot_protocol"].filter((c) => caps[c]);
+    const execLine = shotCaps.length > 0
+        ? `${execName} reports screenshot capability (${shotCaps.join(", ")}) but the call returned nothing — the function may be stubbed.`
+        : `${execName} exposes no screenshot function (screenshot / takescreenshot / syn.screenshot / getscreenshot / capturescreen). Set getgenv().MCP_ScreenshotFn = function() return <base64 png string> end BEFORE loading the connector to add support.`;
+    const env = describeScreenshotEnvironment();
+    const lines = [
+        "Screenshot unavailable. Diagnosis:",
+        `- In-game (executor) capture: ${execLine}`,
+        `- OS-level capture: ${env.summary}`,
+    ];
+    if (env.osCapturePossible)
+        lines.push("Fix: call screenshot-window — OS-level capture is available on this host and needs no executor support.");
+    else if (process.platform !== "win32")
+        lines.push("Fix: run the MCP server on the SAME Windows PC as Roblox (then screenshot-window captures the window with no executor support needed), or use an executor that supports screenshots / set getgenv().MCP_ScreenshotFn before loading the connector.");
+    return lines.join("\n");
+}
 function parseImageFromText(text) {
     const patterns = [
         /data:image\/([a-z]+);base64,([A-Za-z0-9+/=]+)/,
@@ -116,7 +140,11 @@ export default function register(server) {
             }
         }
         if (result.isError) {
-            return result;
+            // Keep real connection errors (no client) verbatim; for an
+            // executor/capture failure, hand back the actionable diagnosis.
+            if (connectionError)
+                return result;
+            return { content: [{ type: "text", text: buildScreenshotDiagnosis() }], isError: true };
         }
         const text = result.content
             ?.filter((c) => c.type === "text")
@@ -180,7 +208,7 @@ export default function register(server) {
         const captureError = text ? parseCaptureError(text) : null;
         if (captureError) {
             return {
-                content: [{ type: "text", text: captureError }],
+                content: [{ type: "text", text: buildScreenshotDiagnosis() }],
                 isError: true,
             };
         }

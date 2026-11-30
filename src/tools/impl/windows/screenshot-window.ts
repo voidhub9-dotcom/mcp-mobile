@@ -3,6 +3,7 @@ import { z } from "zod";
 import { BASE_URL, WS_PORT } from "../../../config.js";
 import { getInstanceRole } from "../../../bridge/handlers/shared/communication.js";
 import { isSupported, performScreenshot, type ScreenshotResult, } from "../../../platform/windows-screenshot.js";
+import { buildScreenshotDiagnosis } from "../inspection/client-screenshot.js";
 export default function register(server: McpServer): void {
     server.registerTool("screenshot-window", {
         title: "Take a screenshot of a Roblox window",
@@ -76,17 +77,9 @@ export default function register(server: McpServer): void {
                 }
                 return result;
             }
-            catch (fallbackErr) {
+            catch {
                 return {
-                    content: [
-                        {
-                            type: "text" as const,
-                            text: "Error: The screenshot-window tool is only available on Windows. The current platform is: " +
-                                process.platform +
-                                ". Client-side screenshot fallback also failed: " +
-                                ((fallbackErr as Error).message || fallbackErr),
-                        },
-                    ],
+                    content: [{ type: "text" as const, text: buildScreenshotDiagnosis() }],
                     isError: true,
                 };
             }
@@ -99,7 +92,7 @@ export default function register(server: McpServer): void {
                 content: [
                     {
                         type: "text" as const,
-                        text: `Screenshot failed: ${(err as Error).message || err}`,
+                        text: `Screenshot failed: ${(err as Error).message || err}\n\n${buildScreenshotDiagnosis()}`,
                     },
                 ],
                 isError: true,

@@ -19,6 +19,38 @@ export const DEFAULT_SCREENSHOT_JPEG_QUALITY = 70;
 export function isSupported(): boolean {
     return process.platform === "win32";
 }
+// A plain-language account of whether an OS-level screenshot can work on THIS
+// host right now, for building actionable error messages instead of a generic
+// "not supported".
+export function describeScreenshotEnvironment(): { osCapturePossible: boolean; summary: string } {
+    if (process.platform !== "win32") {
+        return {
+            osCapturePossible: false,
+            summary: `This MCP server process is running on "${process.platform}", not Windows, so it cannot take an OS-level screenshot of the PC where Roblox runs.`,
+        };
+    }
+    let windows: RobloxWindowInfo[] = [];
+    try {
+        windows = enumRobloxWindows();
+    }
+    catch (err) {
+        return {
+            osCapturePossible: false,
+            summary: `Server is on Windows but window enumeration failed: ${(err as Error).message || err}.`,
+        };
+    }
+    if (windows.length === 0) {
+        return {
+            osCapturePossible: false,
+            summary: "Server is on Windows but no Roblox window was found (looked for Roblox* / Windows10Universal processes and a window titled \"Roblox\"). Make sure Roblox is running on this same machine and user session and is not minimized.",
+        };
+    }
+    return {
+        osCapturePossible: true,
+        summary: `Server is on Windows and found ${windows.length} Roblox window(s): ` +
+            windows.map((w) => `PID ${w.pid}`).join(", ") + ".",
+    };
+}
 export function enumRobloxWindows(): RobloxWindowInfo[] {
     const ps = `
 Add-Type @"
@@ -50,16 +82,22 @@ public class WinEnum {
 }
 "@
 
-$robloxPids = @(Get-Process -Name 'RobloxPlayerBeta' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
-if ($robloxPids.Count -eq 0) {
-    Write-Output '[]'
-    exit
-}
+# Match the standard client (RobloxPlayerBeta), the Microsoft Store client
+# (RobloxApp / hosted by Windows10Universal) and any other Roblox* process.
+$robloxPids = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.Name -like 'Roblox*' -or $_.Name -eq 'Windows10Universal'
+} | Select-Object -ExpandProperty Id)
 $allWindows = [WinEnum]::GetVisibleWindows()
 $found = @()
 foreach ($w in $allWindows) {
-    if ($robloxPids -contains [int]$w[0]) {
-        $found += [PSCustomObject]@{ pid=[int]$w[0]; hwnd=$w[1]; title=$w[2] }
+    $title = [string]$w[2]
+    # A window counts if it belongs to a Roblox process, OR its title is exactly
+    # the Roblox client window title (covers wrappers/renamed launchers). The
+    # title check is strict ("Roblox") to avoid grabbing a browser tab or this
+    # repo's editor that merely contains the word.
+    $isRoblox = ($robloxPids -contains [int]$w[0]) -or ($title -eq 'Roblox')
+    if ($isRoblox) {
+        $found += [PSCustomObject]@{ pid=[int]$w[0]; hwnd=$w[1]; title=$title }
     }
 }
 if ($found.Count -eq 0) {

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { BASE_URL, WS_PORT } from "../../../config.js";
 import { getInstanceRole } from "../../../bridge/handlers/shared/communication.js";
 import { isSupported, performScreenshot, } from "../../../platform/windows-screenshot.js";
+import { buildScreenshotDiagnosis } from "../inspection/client-screenshot.js";
 export default function register(server) {
     server.registerTool("screenshot-window", {
         title: "Take a screenshot of a Roblox window",
@@ -75,17 +76,9 @@ export default function register(server) {
                 }
                 return result;
             }
-            catch (fallbackErr) {
+            catch {
                 return {
-                    content: [
-                        {
-                            type: "text",
-                            text: "Error: The screenshot-window tool is only available on Windows. The current platform is: " +
-                                process.platform +
-                                ". Client-side screenshot fallback also failed: " +
-                                (fallbackErr.message || fallbackErr),
-                        },
-                    ],
+                    content: [{ type: "text", text: buildScreenshotDiagnosis() }],
                     isError: true,
                 };
             }
@@ -98,7 +91,7 @@ export default function register(server) {
                 content: [
                     {
                         type: "text",
-                        text: `Screenshot failed: ${err.message || err}`,
+                        text: `Screenshot failed: ${err.message || err}\n\n${buildScreenshotDiagnosis()}`,
                     },
                 ],
                 isError: true,
