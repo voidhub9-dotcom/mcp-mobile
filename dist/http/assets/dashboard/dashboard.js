@@ -1082,45 +1082,162 @@ async function fetchTask() {
     try {
         const res = await dashboardApiFetch('/api/task');
         const data = await res.json();
-        renderTask(data && data.task ? data.task : null);
+        renderTask(data && data.task ? data.task : null, data || {});
     } catch (e) {
         body.innerHTML = '<div class="task-empty">Could not load the task loop.</div>';
     }
 }
-function renderTask(task) {
+const TASK_STAGES = [
+    { k: 'Goal', tool: 'task-begin' },
+    { k: 'Plan', tool: 'next step' },
+    { k: 'Act', tool: 'execute / fire' },
+    { k: 'Observe', tool: 'describe-screen' },
+    { k: 'Verify', tool: 'task-step' },
+    { k: 'Remember', tool: 'remember-game' },
+    { k: 'Done', tool: 'task-complete' },
+];
+function taskActiveStage(task) {
+    // Derived from real state only: no steps yet -> Goal; mid-loop -> Plan (the
+    // next step); verified exit -> Done; budget-stop -> Verify (the gate it hit).
+    if (task.status === 'done') return 6;
+    if (task.status === 'aborted') return 4;
+    return (task.steps && task.steps.length) ? 1 : 0;
+}
+function taskRingSvg(task) {
+    const CX = 320, CY = 320, RR = 206, NR = 37, OR = 272, SW = 14, GAP = 4;
+    const total = Math.max(1, task.maxIterations || 1);
+    const SEG = Math.min(total, 30);
+    const steps = Array.isArray(task.steps) ? task.steps : [];
+    const act = taskActiveStage(task);
+    const running = task.status === 'running';
+    let g = '<defs><linearGradient id="taskGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--blue)"/><stop offset="1" stop-color="var(--task-violet)"/></linearGradient><filter id="taskGlow"><feGaussianBlur stdDeviation="6"/></filter></defs>';
+    // Outer ring: one segment per iteration, colored by that step's verdict.
+    for (let i = 0; i < SEG; i++) {
+        const a0 = (-90 + i * (360 / SEG) + GAP / 2) * Math.PI / 180;
+        const a1 = (-90 + (i + 1) * (360 / SEG) - GAP / 2) * Math.PI / 180;
+        const st = steps[i];
+        const isNext = !st && running && i === steps.length;
+        const col = st ? (st.verify === 'pass' ? 'var(--task-green)' : st.verify === 'fail' ? 'var(--task-red)' : 'var(--task-amber)') : (isNext ? 'var(--blue)' : 'var(--border)');
+        const x0 = CX + OR * Math.cos(a0), y0 = CY + OR * Math.sin(a0), x1 = CX + OR * Math.cos(a1), y1 = CY + OR * Math.sin(a1);
+        g += '<path d="M' + x0.toFixed(1) + ' ' + y0.toFixed(1) + ' A' + OR + ' ' + OR + ' 0 0 1 ' + x1.toFixed(1) + ' ' + y1.toFixed(1) + '" stroke="' + col + '" stroke-width="' + SW + '" fill="none" stroke-linecap="round"' + (st ? '' : ' stroke-dasharray="2 8"') + '/>';
+        if (SEG <= 12 || (i + 1) % 5 === 0) {
+            const am = (a0 + a1) / 2;
+            g += '<text x="' + (CX + (OR + 25) * Math.cos(am)).toFixed(1) + '" y="' + (CY + (OR + 25) * Math.sin(am) + 4).toFixed(1) + '" text-anchor="middle" class="task-seg-n' + (st ? '' : ' task-seg-n--empty') + '">' + String(i + 1).padStart(2, '0') + '</text>';
+        }
+    }
+    g += '<circle cx="' + CX + '" cy="' + CY + '" r="' + RR + '" fill="none" stroke="var(--border)" stroke-width="1.5"/>';
+    g += '<circle cx="' + CX + '" cy="' + CY + '" r="' + RR + '" fill="none" stroke="url(#taskGrad)" stroke-width="3" opacity=".9"/>';
+    g += '<circle cx="' + CX + '" cy="' + CY + '" r="134" fill="var(--surface)" stroke="var(--border-light)"/>';
+    g += '<circle cx="' + CX + '" cy="' + CY + '" r="134" fill="none" stroke="rgba(155,107,255,.25)" stroke-width="22" filter="url(#taskGlow)"/>';
+    g += '<circle cx="' + CX + '" cy="' + (CY - 72) + '" r="12" fill="url(#taskGrad)"/>';
+    g += '<text x="' + CX + '" y="' + (CY + 8) + '" text-anchor="middle" class="task-c-num">' + String(task.iteration || 0).padStart(2, '0') + '</text>';
+    g += '<text x="' + CX + '" y="' + (CY + 42) + '" text-anchor="middle" class="task-c-of">OF ' + total + ' ITERATIONS</text>';
+    const word = task.status === 'done' ? 'VERIFIED' : task.status === 'aborted' ? 'STOPPED' : TASK_STAGES[act].k.toUpperCase();
+    const wordCls = task.status === 'done' ? 'task-c-word--done' : task.status === 'aborted' ? 'task-c-word--stop' : 'task-c-word--run';
+    g += '<text x="' + CX + '" y="' + (CY + 84) + '" text-anchor="middle" class="task-c-word ' + wordCls + '">' + word + '</text>';
+    TASK_STAGES.forEach((st, i) => {
+        const a = (-90 + i * (360 / TASK_STAGES.length)) * Math.PI / 180;
+        const x = CX + RR * Math.cos(a), y = CY + RR * Math.sin(a), on = i === act;
+        const onFill = task.status === 'done' ? 'rgba(63,207,142,.14)' : task.status === 'aborted' ? 'rgba(224,102,111,.14)' : 'var(--task-soft)';
+        const onStroke = task.status === 'done' ? 'var(--task-green)' : task.status === 'aborted' ? 'var(--task-red)' : 'var(--task-violet)';
+        g += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + NR + '" fill="' + (on ? onFill : 'var(--surface)') + '" stroke="' + (on ? onStroke : 'var(--border-light)') + '" stroke-width="' + (on ? 2.5 : 1.5) + '"/>';
+        g += '<text x="' + x.toFixed(1) + '" y="' + (y + 4).toFixed(1) + '" text-anchor="middle" class="task-node' + (on ? ' task-node--on' : '') + '">' + st.k.toUpperCase() + '</text>';
+    });
+    return '<svg class="task-ring" viewBox="0 0 640 640" role="img" aria-label="Agent loop ring: one segment per iteration">' + g + '</svg>';
+}
+function taskClock(task, iso) {
+    const ms = Math.max(0, new Date(iso).getTime() - new Date(task.createdAt).getTime());
+    const sec = Math.floor(ms / 1000), h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), r = sec % 60;
+    const mm = String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0');
+    return h > 0 ? h + ':' + mm : mm;
+}
+function renderTask(task, extra) {
     const body = document.getElementById('taskBody');
     if (!body) return;
     if (!task) {
-        body.innerHTML = '<div class="task-empty">No active task. The AI starts one with <code>task-begin</code> and updates it each step.</div>';
+        body.innerHTML = '<div class="task-empty">No active task. The AI starts one with <code>task-begin</code> and reports into this view as it works.</div>';
         return;
     }
-    const pct = task.maxIterations > 0 ? Math.min(100, Math.round((task.iteration / task.maxIterations) * 100)) : 0;
-    const statusClass = task.status === 'done' ? 'task-badge--done' : task.status === 'aborted' ? 'task-badge--aborted' : 'task-badge--running';
-    const statusLabel = task.status === 'done' ? (task.verifiedExit ? 'verified' : 'done') : task.status;
+    extra = extra || {};
     const steps = Array.isArray(task.steps) ? task.steps : [];
-    const stepRows = steps.slice().reverse().map(st => {
-        const v = st.verify === 'pass' ? 'pass' : st.verify === 'fail' ? 'fail' : 'partial';
-        const bits = [];
-        if (st.plan) bits.push('<span class="task-step-k">plan</span> ' + escapeTaskText(st.plan));
-        if (st.action) bits.push('<span class="task-step-k">act</span> ' + escapeTaskText(st.action));
-        if (st.observation) bits.push('<span class="task-step-k">obs</span> ' + escapeTaskText(st.observation));
-        if (st.note) bits.push('<span class="task-step-k">note</span> ' + escapeTaskText(st.note));
-        return '<div class="task-step">'
-            + '<div class="task-step-n">#' + escapeTaskText(st.n) + '</div>'
-            + '<div class="task-step-v task-step-v--' + v + '">' + v.toUpperCase() + '</div>'
-            + '<div class="task-step-body">' + (bits.join(' &nbsp;·&nbsp; ') || '<span class="task-dim">(no detail)</span>') + '</div>'
-            + '</div>';
-    }).join('');
+    const activity = Array.isArray(task.activity) ? task.activity : [];
+    const total = Math.max(1, task.maxIterations || 1);
+    const iter = task.iteration || 0;
+    const pct = Math.min(100, Math.round((iter / total) * 100));
+    const passN = steps.filter(s => s.verify === 'pass').length;
+    const passRate = steps.length ? Math.round((passN / steps.length) * 100) + '%' : '—';
+    const endMs = task.status === 'running' ? Date.now() : new Date(task.updatedAt).getTime();
+    const elapsedSec = Math.max(0, Math.floor((endMs - new Date(task.createdAt).getTime()) / 1000));
+    const elapsed = taskClock({ createdAt: 0 }, elapsedSec * 1000);
+    const last = steps[steps.length - 1];
+
+    const badge = task.status === 'done' ? ['task-badge--done', '✓ Verified exit']
+        : task.status === 'aborted' ? ['task-badge--aborted', '■ Stopped · budget spent']
+        : ['task-badge--running', '● Running'];
+
+    // Live "Now" line: the AI's own narration, else its latest tool call.
+    let nowText = '';
+    if (task.status === 'running') {
+        if (task.now) nowText = task.now;
+        else if (activity.length) { const a = activity[activity.length - 1]; nowText = a.tool + (a.summary ? ' · ' + a.summary : ''); }
+    }
+
+    const cond = (on, label, text) =>
+        '<div class="task-cond" data-on="' + (on ? 1 : 0) + '"><span class="task-box"><svg width="11" height="11" viewBox="0 0 10 10"><path d="M1 5l2.5 3L9 1.5" fill="none" stroke="currentColor" stroke-width="2"/></svg></span>' + label + '<span class="task-cond-st">' + text + '</span></div>';
+    const conds =
+        cond(!!last && last.verify === 'pass', 'step passes', last ? (last.verify === 'pass' ? 'green' : last.verify) : 'pending') +
+        cond(!!task.verifiedExit, 'goal verified', task.verifiedExit ? 'agrees' : 'pending') +
+        cond(iter <= total, 'iterations ≤ budget', iter + ' / ' + total) +
+        cond(task.status !== 'aborted', 'within budget', task.status === 'aborted' ? 'spent' : 'ok');
+
+    const know = Array.isArray(extra.knowledge) && extra.knowledge.length
+        ? extra.knowledge.map(it => '<div class="task-log-row"><span class="task-log-t">' + escapeTaskText(it.k) + '</span>' + escapeTaskText(it.v) + '</div>').join('')
+        : '<div class="task-dim">Nothing saved yet. The AI saves findings with <code>remember-game</code>.</div>';
+
+    // Run log: step verdicts and every tool call / narration, in time order.
+    const events = [];
+    steps.forEach(st => events.push({ at: st.at, kind: 'step', st }));
+    activity.forEach(ev => events.push({ at: ev.at, kind: ev.tool === 'report' ? 'report' : 'tool', ev }));
+    events.sort((x, y) => new Date(x.at) - new Date(y.at));
+    const log = events.map(e => {
+        const t = '<span class="task-log-t">' + taskClock(task, e.at) + '</span>';
+        if (e.kind === 'step') {
+            const st = e.st, cls = st.verify === 'pass' ? 'ok' : st.verify === 'fail' ? 'no' : 'pt';
+            const vb = st.verify === 'pass' ? 'pass' : st.verify === 'fail' ? 'reject' : 'partial';
+            const txt = (st.action || st.plan || '(step)') + (st.observation ? ' → ' + st.observation : '');
+            return '<div class="task-log-row">' + t + '<span class="task-log-txt">' + escapeTaskText(txt) + '</span><span class="task-log-end task-log-' + cls + '">' + vb + '</span></div>';
+        }
+        if (e.kind === 'report')
+            return '<div class="task-log-row task-log-row--report">' + t + '<span class="task-log-txt">▸ ' + escapeTaskText(e.ev.summary) + '</span></div>';
+        return '<div class="task-log-row task-log-row--tool">' + t + '<span class="task-log-txt">' + escapeTaskText(e.ev.tool + (e.ev.summary ? ' ' + e.ev.summary : '')) + '</span><span class="task-log-end task-log-' + (e.ev.ok ? 'ok' : 'no') + '">' + (e.ev.ok ? '✓' : '✗') + '</span></div>';
+    }).join('') || '<div class="task-dim">Waiting for the AI’s first action…</div>';
+
+    const stat = (v, l) => '<div class="task-stat"><div class="task-stat-v">' + v + '</div><div class="task-stat-l">' + l + '</div></div>';
+    const clientChip = extra.client
+        ? '<span class="task-chip"><span class="task-chip-dot"></span>' + escapeTaskText(extra.client.username || '?') + ' · ' + escapeTaskText(extra.client.placeName || extra.client.placeId || '?') + '</span>'
+        : '<span class="task-chip task-chip--off">no client connected</span>';
+
+    const prevLog = body.querySelector('.task-log');
+    const stick = !prevLog || prevLog.scrollHeight - prevLog.scrollTop - prevLog.clientHeight < 24;
+    const prevTop = prevLog ? prevLog.scrollTop : 0;
+
     body.innerHTML =
-        '<div class="task-head">'
-        +   '<div class="task-goal">' + escapeTaskText(task.goal) + '</div>'
-        +   '<span class="task-badge ' + statusClass + '">' + escapeTaskText(statusLabel) + '</span>'
-        + '</div>'
-        + '<div class="task-meta">Iteration ' + escapeTaskText(task.iteration) + ' / ' + escapeTaskText(task.maxIterations)
-        +   (task.placeId ? ' &nbsp;·&nbsp; place ' + escapeTaskText(task.placeId) : '')
-        +   ' &nbsp;·&nbsp; id ' + escapeTaskText(task.id) + '</div>'
-        + '<div class="task-progress"><div class="task-progress-fill" style="width:' + pct + '%"></div></div>'
-        + '<div class="task-steps">' + (stepRows || '<div class="task-empty">No steps recorded yet.</div>') + '</div>';
+        '<div class="task-chips">' + clientChip + '<span class="task-chip">task ' + escapeTaskText(task.id) + '</span></div>'
+        + '<div class="task-layout">'
+        +   '<div class="task-ring-wrap">' + taskRingSvg(task) + '</div>'
+        +   '<div class="task-col">'
+        +     '<div class="task-card task-goalcard"><div class="task-card-h">Goal</div><div class="task-goal">' + escapeTaskText(task.goal) + '</div>'
+        +       '<span class="task-badge ' + badge[0] + '">' + badge[1] + '</span>'
+        +       (nowText ? '<div class="task-now"><span class="task-now-dot"></span><span class="task-now-k">Now</span>' + escapeTaskText(nowText) + '</div>' : '')
+        +     '</div>'
+        +     '<div class="task-stats">' + stat(String(iter).padStart(2, '0') + '<small> / ' + total + '</small>', 'Iteration') + stat(elapsed, 'Elapsed') + stat(passRate, 'Pass rate') + stat((100 - pct) + '%', 'Budget left') + '</div>'
+        +     '<div class="task-two"><div class="task-card"><div class="task-card-h">Stop conditions</div>' + conds + '</div><div class="task-card"><div class="task-card-h">Knowledge saved</div><div class="task-know">' + know + '</div></div></div>'
+        +     '<div class="task-card"><div class="task-card-h">Run log</div><div class="task-log">' + log + '</div></div>'
+        +   '</div>'
+        + '</div>';
+
+    const newLog = body.querySelector('.task-log');
+    if (newLog) newLog.scrollTop = stick ? newLog.scrollHeight : prevTop;
 }
 
 async function fetchServerLogs() {

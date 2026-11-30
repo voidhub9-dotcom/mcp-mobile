@@ -2,7 +2,7 @@ import { z } from "zod";
 import { getRoutingClientId, resolveTargetClient } from "../../../bridge/handlers/shared/registry.js";
 import { toolTextResponse } from "../../factory.js";
 import { mergeKnowledge } from "../knowledge/store.js";
-import { abortTask, addStep, beginTask, completeTask, formatTask, readActiveTask } from "./store.js";
+import { abortTask, addStep, beginTask, completeTask, formatTask, readActiveTask, setNow } from "./store.js";
 const LOOP_CONTRACT = "Agent loop: Plan the next step -> Act (execute/click/fire) -> Observe (get-console-output / get-data-by-code / describe-screen) -> Verify the result -> record it with task-step. " +
     "Repeat until the goal is verified (then task-complete) or the iteration budget runs out (then stop and report). Save confirmed findings with remember-game as you go.";
 export default function register(server) {
@@ -51,6 +51,20 @@ export default function register(server) {
             ? "If the WHOLE goal is now verified, call task-complete. Otherwise plan the next step and continue."
             : "The step did not fully pass — diagnose, adjust, and try the next step.";
         return toolTextResponse(`CONTINUE — ${outcome.budgetLeft} iteration(s) left. ${nudge}\n\n${state}`);
+    });
+    server.registerTool("task-report", {
+        title: "Tell the dashboard what you are doing now",
+        description: "Narrate your current activity to the dashboard's live AI Loop view (shown as the pulsing 'Now' line and in the run log). Call it whenever you start something that takes a moment or change direction, e.g. 'Reading the Shop module to find the buy remote'. One short sentence. Your other tool calls are already logged automatically while a task is running; this adds the WHY. Needs an active task (task-begin).",
+        inputSchema: z.object({
+            message: z.string().describe("One short sentence: what you are doing right now and why (max 200 chars)."),
+        }),
+    }, async ({ message }) => {
+        if (!message.trim())
+            return toolTextResponse("Provide a non-empty message.", {}, true);
+        const task = await setNow(message);
+        if (!task)
+            return toolTextResponse("No running task to report to. Call task-begin first.", {}, true);
+        return toolTextResponse("Reported to the dashboard.");
     });
     server.registerTool("task-status", {
         title: "Show the active task loop",

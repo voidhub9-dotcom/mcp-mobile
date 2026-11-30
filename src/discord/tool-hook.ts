@@ -37,6 +37,7 @@ const STAGE_BY_TOOL: Record<string, PresenceStage | "keep"> = {
     "remember-game": "keep",
     "task-begin": "keep",
     "task-step": "keep",
+    "task-report": "keep",
     "task-status": "keep",
     "task-complete": "keep",
     "task-abort": "keep",

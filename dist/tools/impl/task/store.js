@@ -9,6 +9,7 @@ import { writeJsonAtomic, withFileTransaction } from "../../../shared/atomic-jso
 // instead of looping forever or declaring success early.
 const TASK_FILE = path.join(os.homedir(), ".roblox-mcp", "active-task.json");
 const MAX_STEPS = 200;
+const MAX_ACTIVITY = 80;
 const DEFAULT_MAX_ITERATIONS = 10;
 const ITERATION_CEILING = 100;
 function clampIterations(value) {
@@ -73,6 +74,38 @@ export async function addStep(input) {
         }
         await writeJsonAtomic(TASK_FILE, task);
         return { task, verdict, budgetLeft };
+    });
+}
+function pushActivity(task, event) {
+    const list = task.activity ?? [];
+    list.push(event);
+    task.activity = list.length > MAX_ACTIVITY ? list.slice(list.length - MAX_ACTIVITY) : list;
+}
+// Record one tool call on the running task. No-op when no task is running, so
+// normal (non-loop) use of the MCP never touches the file.
+export async function recordActivity(tool, summary, ok) {
+    await withFileTransaction(TASK_FILE, async () => {
+        const task = await readActiveTaskUnlocked();
+        if (!task || task.status !== "running")
+            return;
+        pushActivity(task, { at: new Date().toISOString(), tool, summary: summary.slice(0, 140), ok });
+        task.updatedAt = new Date().toISOString();
+        await writeJsonAtomic(TASK_FILE, task);
+    });
+}
+// The AI narrates what it is doing right now; shown as the live "Now" line.
+export async function setNow(message) {
+    return withFileTransaction(TASK_FILE, async () => {
+        const task = await readActiveTaskUnlocked();
+        if (!task || task.status !== "running")
+            return null;
+        const text = message.trim().slice(0, 200);
+        task.now = text;
+        task.nowAt = new Date().toISOString();
+        pushActivity(task, { at: task.nowAt, tool: "report", summary: text, ok: true });
+        task.updatedAt = task.nowAt;
+        await writeJsonAtomic(TASK_FILE, task);
+        return task;
     });
 }
 export async function completeTask() {
