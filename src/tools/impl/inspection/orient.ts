@@ -6,6 +6,7 @@ import { getRoutingClientId, resolveTargetClient } from "../../../bridge/handler
 import { toolTextResponse } from "../../factory.js";
 import { maxOutputCharsSchema } from "../../schemas.js";
 import { formatKnowledge, isKnowledgeEmpty, readKnowledge } from "../knowledge/store.js";
+import { formatTask, readActiveTask } from "../task/store.js";
 
 // One round-trip per probe, run together, so the model gets a full briefing from
 // a single tool call instead of 5-8 sequential ones.
@@ -22,10 +23,19 @@ async function probe(type: string, timeoutMs: number): Promise<string> {
     return response.output;
 }
 
+// Every job should start with task-begin. orient shows where that stands, so an
+// AI that skipped it is told right away instead of working untracked.
+async function taskSection(): Promise<string> {
+    const task = await readActiveTask();
+    if (task && task.status === "running")
+        return "== TASK ==\n" + formatTask(task, 3);
+    return "== TASK ==\nNo task is running. Call task-begin first (goal + iteration budget) so this work is tracked, shows live on the dashboard's AI Loop tab, and has a hard stop. Then continue below.";
+}
+
 export default function register(server: McpServer): void {
     server.registerTool("orient", {
         title: "Orient: one-shot game briefing",
-        description: "Get a complete first-look briefing of the connected game in ONE call: identity (place/job/executor + executor capabilities), player state, detected game systems, and visible GUIs — plus any knowledge saved earlier with remember-game, and suggested next steps. Call this FIRST on any new task instead of making separate get-game-info / get-player-state / find-game-systems / get-game-guis calls. With no client connected, pass placeId to read only the saved knowledge.",
+        description: "Call task-begin first, then this. Get a complete first-look briefing of the connected game in ONE call: identity (place/job/executor + executor capabilities), player state, detected game systems, and visible GUIs — plus any knowledge saved earlier with remember-game, and suggested next steps. Call this FIRST on any new task instead of making separate get-game-info / get-player-state / find-game-systems / get-game-guis calls. With no client connected, pass placeId to read only the saved knowledge.",
         inputSchema: z.object({
             placeId: z.number().describe("placeId for offline knowledge recall when no client is connected. Normally omit — the active/pinned client's game is used.").optional(),
             maxOutputChars: maxOutputCharsSchema,
@@ -39,7 +49,8 @@ export default function register(server: McpServer): void {
             if (pid === undefined || !(pid > 0))
                 return toolTextResponse("No Roblox client connected. Connect/pin a client to orient on a live game, or pass placeId to recall saved knowledge.", {}, true);
             const k = await readKnowledge(pid);
-            return toolTextResponse(k ? formatKnowledge(k) : `No client connected and no saved knowledge for place ${pid}.`, { maxOutputChars });
+            const offline = k ? formatKnowledge(k) : `No client connected and no saved knowledge for place ${pid}.`;
+            return toolTextResponse(`${await taskSection()}\n\n${offline}`, { maxOutputChars });
         }
 
         const resolvedPlaceId = target.placeId;
@@ -65,6 +76,7 @@ export default function register(server: McpServer): void {
         ]);
 
         const sections: string[] = [];
+        sections.push(await taskSection());
         sections.push("== IDENTITY ==\n" + identityLines.join("\n"));
         if (saved && !isKnowledgeEmpty(saved))
             sections.push("== SAVED KNOWLEDGE (from earlier sessions) ==\n" + formatKnowledge(saved));
