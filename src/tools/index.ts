@@ -38,6 +38,9 @@ import registerClickButton from "./impl/gui/click-button.js";
 import registerScreenshotWindow from "./impl/windows/screenshot-window.js";
 import registerListRobloxWindows from "./impl/windows/list-roblox-windows.js";
 import registerResearchGame from "./impl/research/research-game.js";
+import registerOrient from "./impl/inspection/orient.js";
+import registerRememberGame from "./impl/knowledge/remember-game.js";
+import registerRecallGame from "./impl/knowledge/recall-game.js";
 export function registerAllTools(server: McpServer): void {
     registerSetActiveClient(server);
     registerPinClient(server);
@@ -78,4 +81,7 @@ export function registerAllTools(server: McpServer): void {
     registerScreenshotWindow(server);
     registerListRobloxWindows(server);
     registerResearchGame(server);
+    registerOrient(server);
+    registerRememberGame(server);
+    registerRecallGame(server);
 }
