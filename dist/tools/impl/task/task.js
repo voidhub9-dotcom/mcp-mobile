@@ -2,7 +2,7 @@ import { z } from "zod";
 import { getRoutingClientId, resolveTargetClient } from "../../../bridge/handlers/shared/registry.js";
 import { toolTextResponse } from "../../factory.js";
 import { mergeKnowledge } from "../knowledge/store.js";
-import { abortTask, addStep, beginTask, completeTask, formatTask, readActiveTask, setNow } from "./store.js";
+import { USER_STOP_MESSAGE, abortTask, addStep, beginTask, completeTask, formatTask, readActiveTask, setNow } from "./store.js";
 const LOOP_CONTRACT = "Agent loop: Plan the next step -> Act (execute/click/fire) -> Observe (get-console-output / get-data-by-code / describe-screen) -> Verify the result -> record it with task-step. " +
     "Repeat until the goal is verified (then task-complete) or the iteration budget runs out (then stop and report). Save confirmed findings with remember-game as you go.";
 export default function register(server) {
@@ -40,8 +40,11 @@ export default function register(server) {
         const outcome = await addStep({ verify, plan, action, observation, note });
         if (outcome.verdict === "no-task")
             return toolTextResponse("No active task. Call task-begin first.", {}, true);
-        if (outcome.verdict === "not-running")
+        if (outcome.verdict === "not-running") {
+            if (outcome.task.endReason === "user")
+                return toolTextResponse(USER_STOP_MESSAGE, {}, true);
             return toolTextResponse(`The active task is already ${outcome.task.status}. Call task-begin to start a new one.`, {}, true);
+        }
         const state = formatTask(outcome.task);
         if (outcome.verdict === "stop-budget") {
             return toolTextResponse(`STOP — iteration budget reached (${outcome.task.iteration}/${outcome.task.maxIterations}). Do NOT keep looping. ` +
@@ -62,8 +65,12 @@ export default function register(server) {
         if (!message.trim())
             return toolTextResponse("Provide a non-empty message.", {}, true);
         const task = await setNow(message);
-        if (!task)
+        if (!task) {
+            const current = await readActiveTask();
+            if (current && current.status === "aborted" && current.endReason === "user")
+                return toolTextResponse(USER_STOP_MESSAGE, {}, true);
             return toolTextResponse("No running task to report to. Call task-begin first.", {}, true);
+        }
         return toolTextResponse("Reported to the dashboard.");
     });
     server.registerTool("task-status", {

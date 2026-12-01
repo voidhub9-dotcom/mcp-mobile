@@ -1065,6 +1065,7 @@ document.head.appendChild(spinStyle);
 
 let serverLogsLive = true;
 let taskPollTimer = null;
+let taskBusy = false;
 function stopTaskPolling() {
     if (taskPollTimer) { clearInterval(taskPollTimer); taskPollTimer = null; }
 }
@@ -1076,86 +1077,96 @@ function startTaskPolling() {
 function escapeTaskText(v) {
     return String(v == null ? '' : v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 }
+function setTaskUpdated(ok) {
+    const el = document.getElementById('taskUpdated');
+    if (!el) return;
+    el.className = 'task-updated' + (ok ? '' : ' task-updated--bad');
+    el.textContent = ok ? 'Updated ' + new Date().toLocaleTimeString() : 'Can’t reach the server — showing the last data';
+}
 async function fetchTask() {
     const body = document.getElementById('taskBody');
     if (!body) return;
     try {
         const res = await dashboardApiFetch('/api/task');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
         const data = await res.json();
         renderTask(data && data.task ? data.task : null, data || {});
+        setTaskUpdated(true);
     } catch (e) {
-        body.innerHTML = '<div class="task-empty">Could not load the task loop.</div>';
+        setTaskUpdated(false);
     }
 }
-const TASK_STAGES = [
-    { k: 'Goal', tool: 'task-begin' },
-    { k: 'Plan', tool: 'next step' },
-    { k: 'Act', tool: 'execute / fire' },
-    { k: 'Observe', tool: 'describe-screen' },
-    { k: 'Verify', tool: 'task-step' },
-    { k: 'Remember', tool: 'remember-game' },
-    { k: 'Done', tool: 'task-complete' },
-];
-function taskActiveStage(task) {
-    // Derived from real state only: no steps yet -> Goal; mid-loop -> Plan (the
-    // next step); verified exit -> Done; budget-stop -> Verify (the gate it hit).
-    if (task.status === 'done') return 6;
-    if (task.status === 'aborted') return 4;
-    return (task.steps && task.steps.length) ? 1 : 0;
+async function taskAction(action) {
+    if (taskBusy) return;
+    taskBusy = true;
+    try {
+        await dashboardApiFetch('/api/task', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) });
+    } catch (e) { /* the next poll shows the real state */ }
+    taskBusy = false;
+    fetchTask();
 }
-function taskRingSvg(task) {
-    const CX = 320, CY = 320, RR = 206, NR = 37, OR = 272, SW = 14, GAP = 4;
+document.addEventListener('click', (ev) => {
+    const btn = ev.target && ev.target.closest ? ev.target.closest('[data-task-action]') : null;
+    if (btn) taskAction(btn.getAttribute('data-task-action'));
+});
+
+function taskAgo(sec) {
+    sec = Math.max(0, Math.floor(sec));
+    if (sec < 5) return 'just now';
+    if (sec < 60) return sec + 's ago';
+    const m = Math.floor(sec / 60), r = sec % 60;
+    return (m < 60 ? m + 'm ' + String(r).padStart(2, '0') + 's' : Math.floor(m / 60) + 'h ' + (m % 60) + 'm') + ' ago';
+}
+function taskDuration(sec) {
+    sec = Math.max(0, Math.floor(sec));
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), r = sec % 60;
+    const mm = String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0');
+    return h > 0 ? h + ':' + mm : mm;
+}
+function taskClock(task, iso) {
+    const ms = Math.max(0, new Date(iso).getTime() - new Date(task.createdAt).getTime());
+    return taskDuration(ms / 1000);
+}
+// What is true right now, from the server's own numbers. "working" only while the
+// AI has done something recently; once it goes quiet we say so instead of pretending.
+function taskState(task, extra) {
+    if (task.status === 'done') return 'done';
+    if (task.status === 'aborted') return 'stopped';
+    const quietAfter = extra.quietAfterSec || 90;
+    return (extra.idleSec || 0) > quietAfter ? 'quiet' : 'working';
+}
+function taskRingSvg(task, state) {
+    const CX = 320, CY = 320, OR = 272, SW = 14, GAP = 4;
     const total = Math.max(1, task.maxIterations || 1);
     const SEG = Math.min(total, 30);
     const steps = Array.isArray(task.steps) ? task.steps : [];
-    const act = taskActiveStage(task);
-    const running = task.status === 'running';
-    let g = '<defs><linearGradient id="taskGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--blue)"/><stop offset="1" stop-color="var(--task-violet)"/></linearGradient><filter id="taskGlow"><feGaussianBlur stdDeviation="6"/></filter></defs>';
-    // Outer ring: one segment per iteration, colored by that step's verdict.
+    let g = '<defs><linearGradient id="taskGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--blue)"/><stop offset="1" stop-color="var(--task-violet)"/></linearGradient></defs>';
     for (let i = 0; i < SEG; i++) {
         const a0 = (-90 + i * (360 / SEG) + GAP / 2) * Math.PI / 180;
         const a1 = (-90 + (i + 1) * (360 / SEG) - GAP / 2) * Math.PI / 180;
         const st = steps[i];
-        const isNext = !st && running && i === steps.length;
+        const isNext = !st && state === 'working' && i === steps.length;
         const col = st ? (st.verify === 'pass' ? 'var(--task-green)' : st.verify === 'fail' ? 'var(--task-red)' : 'var(--task-amber)') : (isNext ? 'var(--blue)' : 'var(--border)');
         const x0 = CX + OR * Math.cos(a0), y0 = CY + OR * Math.sin(a0), x1 = CX + OR * Math.cos(a1), y1 = CY + OR * Math.sin(a1);
         g += '<path d="M' + x0.toFixed(1) + ' ' + y0.toFixed(1) + ' A' + OR + ' ' + OR + ' 0 0 1 ' + x1.toFixed(1) + ' ' + y1.toFixed(1) + '" stroke="' + col + '" stroke-width="' + SW + '" fill="none" stroke-linecap="round"' + (st ? '' : ' stroke-dasharray="2 8"') + '/>';
         if (SEG <= 12 || (i + 1) % 5 === 0) {
             const am = (a0 + a1) / 2;
-            g += '<text x="' + (CX + (OR + 25) * Math.cos(am)).toFixed(1) + '" y="' + (CY + (OR + 25) * Math.sin(am) + 4).toFixed(1) + '" text-anchor="middle" class="task-seg-n' + (st ? '' : ' task-seg-n--empty') + '">' + String(i + 1).padStart(2, '0') + '</text>';
+            g += '<text x="' + (CX + (OR + 25) * Math.cos(am)).toFixed(1) + '" y="' + (CY + (OR + 25) * Math.sin(am) + 4).toFixed(1) + '" text-anchor="middle" class="task-seg-n' + (st ? '' : ' task-seg-n--empty') + '">' + (i + 1) + '</text>';
         }
     }
-    g += '<circle cx="' + CX + '" cy="' + CY + '" r="' + RR + '" fill="none" stroke="var(--border)" stroke-width="1.5"/>';
-    g += '<circle cx="' + CX + '" cy="' + CY + '" r="' + RR + '" fill="none" stroke="url(#taskGrad)" stroke-width="3" opacity=".9"/>';
-    g += '<circle cx="' + CX + '" cy="' + CY + '" r="134" fill="var(--surface)" stroke="var(--border-light)"/>';
-    g += '<circle cx="' + CX + '" cy="' + CY + '" r="134" fill="none" stroke="rgba(155,107,255,.25)" stroke-width="22" filter="url(#taskGlow)"/>';
-    g += '<circle cx="' + CX + '" cy="' + (CY - 72) + '" r="12" fill="url(#taskGrad)"/>';
-    g += '<text x="' + CX + '" y="' + (CY + 8) + '" text-anchor="middle" class="task-c-num">' + String(task.iteration || 0).padStart(2, '0') + '</text>';
-    g += '<text x="' + CX + '" y="' + (CY + 42) + '" text-anchor="middle" class="task-c-of">OF ' + total + ' ITERATIONS</text>';
-    const word = task.status === 'done' ? 'VERIFIED' : task.status === 'aborted' ? 'STOPPED' : TASK_STAGES[act].k.toUpperCase();
-    const wordCls = task.status === 'done' ? 'task-c-word--done' : task.status === 'aborted' ? 'task-c-word--stop' : 'task-c-word--run';
-    g += '<text x="' + CX + '" y="' + (CY + 84) + '" text-anchor="middle" class="task-c-word ' + wordCls + '">' + word + '</text>';
-    TASK_STAGES.forEach((st, i) => {
-        const a = (-90 + i * (360 / TASK_STAGES.length)) * Math.PI / 180;
-        const x = CX + RR * Math.cos(a), y = CY + RR * Math.sin(a), on = i === act;
-        const onFill = task.status === 'done' ? 'rgba(63,207,142,.14)' : task.status === 'aborted' ? 'rgba(224,102,111,.14)' : 'var(--task-soft)';
-        const onStroke = task.status === 'done' ? 'var(--task-green)' : task.status === 'aborted' ? 'var(--task-red)' : 'var(--task-violet)';
-        g += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + NR + '" fill="' + (on ? onFill : 'var(--surface)') + '" stroke="' + (on ? onStroke : 'var(--border-light)') + '" stroke-width="' + (on ? 2.5 : 1.5) + '"/>';
-        g += '<text x="' + x.toFixed(1) + '" y="' + (y + 4).toFixed(1) + '" text-anchor="middle" class="task-node' + (on ? ' task-node--on' : '') + '">' + st.k.toUpperCase() + '</text>';
-    });
-    return '<svg class="task-ring" viewBox="0 0 640 640" role="img" aria-label="Agent loop ring: one segment per iteration">' + g + '</svg>';
-}
-function taskClock(task, iso) {
-    const ms = Math.max(0, new Date(iso).getTime() - new Date(task.createdAt).getTime());
-    const sec = Math.floor(ms / 1000), h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), r = sec % 60;
-    const mm = String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0');
-    return h > 0 ? h + ':' + mm : mm;
+    g += '<circle cx="' + CX + '" cy="' + CY + '" r="200" fill="var(--surface)" stroke="var(--border-light)"/>';
+    g += '<circle cx="' + CX + '" cy="' + CY + '" r="200" fill="none" stroke="rgba(155,107,255,.18)" stroke-width="26" opacity=".7"/>';
+    const word = { working: 'WORKING', quiet: 'QUIET', done: 'DONE', stopped: 'STOPPED' }[state];
+    g += '<text x="' + CX + '" y="' + (CY + 18) + '" text-anchor="middle" class="task-c-num">' + (task.iteration || 0) + '</text>';
+    g += '<text x="' + CX + '" y="' + (CY + 62) + '" text-anchor="middle" class="task-c-of">OF ' + total + ' ATTEMPTS</text>';
+    g += '<text x="' + CX + '" y="' + (CY + 118) + '" text-anchor="middle" class="task-c-word task-c-word--' + state + '">' + word + '</text>';
+    return '<svg class="task-ring" viewBox="0 0 640 640" role="img" aria-label="One segment per attempt, colored by how it went">' + g + '</svg>';
 }
 function renderTask(task, extra) {
     const body = document.getElementById('taskBody');
     if (!body) return;
     if (!task) {
-        body.innerHTML = '<div class="task-empty">No active task. The AI starts one with <code>task-begin</code> and reports into this view as it works.</div>';
+        body.innerHTML = '<div class="task-empty"><b>Nothing is running.</b><br>When your AI starts a task (<code>task-begin</code>) it shows up here and updates as it works. Tell it to begin with <code>task-begin</code> and give it a goal.</div>';
         return;
     }
     extra = extra || {};
@@ -1163,38 +1174,50 @@ function renderTask(task, extra) {
     const activity = Array.isArray(task.activity) ? task.activity : [];
     const total = Math.max(1, task.maxIterations || 1);
     const iter = task.iteration || 0;
-    const pct = Math.min(100, Math.round((iter / total) * 100));
-    const passN = steps.filter(s => s.verify === 'pass').length;
-    const passRate = steps.length ? Math.round((passN / steps.length) * 100) + '%' : '—';
-    const endMs = task.status === 'running' ? Date.now() : new Date(task.updatedAt).getTime();
-    const elapsedSec = Math.max(0, Math.floor((endMs - new Date(task.createdAt).getTime()) / 1000));
-    const elapsed = taskClock({ createdAt: 0 }, elapsedSec * 1000);
-    const last = steps[steps.length - 1];
+    const state = taskState(task, extra);
+    const idle = extra.idleSec || 0;
+    const worked = steps.filter(s => s.verify === 'pass').length;
+    const failed = steps.filter(s => s.verify === 'fail').length;
+    const partly = steps.filter(s => s.verify === 'partial').length;
 
-    const badge = task.status === 'done' ? ['task-badge--done', '✓ Verified exit']
-        : task.status === 'aborted' ? ['task-badge--aborted', '■ Stopped · budget spent']
-        : ['task-badge--running', '● Running'];
+    // Time: ticks only while the AI is actually working; frozen at its last action otherwise.
+    const spanSec = Math.max(0, (new Date(task.updatedAt).getTime() - new Date(task.createdAt).getTime()) / 1000);
+    const elapsed = taskDuration(spanSec + (state === 'working' ? idle : 0));
 
-    // Live "Now" line: the AI's own narration, else its latest tool call.
-    let nowText = '';
-    if (task.status === 'running') {
-        if (task.now) nowText = task.now;
-        else if (activity.length) { const a = activity[activity.length - 1]; nowText = a.tool + (a.summary ? ' · ' + a.summary : ''); }
+    let headline, sub, btn = '';
+    if (state === 'working') {
+        headline = 'AI is working';
+        sub = 'Last activity ' + taskAgo(idle) + '.';
+        btn = '<button class="task-btn task-btn--stop" data-task-action="stop">Stop</button>';
+    } else if (state === 'quiet') {
+        headline = 'AI has gone quiet';
+        sub = 'Nothing for ' + taskAgo(idle).replace(' ago', '') + '. It may have stopped, or be thinking. The task is still open.';
+        btn = '<button class="task-btn task-btn--stop" data-task-action="stop">Stop task</button>';
+    } else if (state === 'done') {
+        headline = 'Finished — goal verified';
+        sub = 'The AI checked the goal and closed the task.';
+        btn = '<button class="task-btn" data-task-action="clear">Clear</button>';
+    } else {
+        const why = task.endReason === 'user' ? 'You stopped this task. The AI is told to stop on its next action.'
+            : task.endReason === 'budget' ? 'It used all ' + total + ' attempts without reaching the goal.'
+            : 'The AI ended this task without verifying the goal.';
+        headline = task.endReason === 'user' ? 'Stopped by you' : task.endReason === 'budget' ? 'Stopped — out of attempts' : 'Ended by the AI';
+        sub = why;
+        btn = '<button class="task-btn" data-task-action="clear">Clear</button>';
     }
 
-    const cond = (on, label, text) =>
-        '<div class="task-cond" data-on="' + (on ? 1 : 0) + '"><span class="task-box"><svg width="11" height="11" viewBox="0 0 10 10"><path d="M1 5l2.5 3L9 1.5" fill="none" stroke="currentColor" stroke-width="2"/></svg></span>' + label + '<span class="task-cond-st">' + text + '</span></div>';
-    const conds =
-        cond(!!last && last.verify === 'pass', 'step passes', last ? (last.verify === 'pass' ? 'green' : last.verify) : 'pending') +
-        cond(!!task.verifiedExit, 'goal verified', task.verifiedExit ? 'agrees' : 'pending') +
-        cond(iter <= total, 'iterations ≤ budget', iter + ' / ' + total) +
-        cond(task.status !== 'aborted', 'within budget', task.status === 'aborted' ? 'spent' : 'ok');
+    // "Doing now" is only what the AI actually said or last did.
+    let now = '';
+    if (state === 'working' || state === 'quiet') {
+        let text = task.now || '';
+        if (!text && activity.length) { const a = activity[activity.length - 1]; text = a.tool + (a.summary ? ' · ' + a.summary : ''); }
+        if (text) now = '<div class="task-now"><span class="task-now-k">' + (state === 'working' ? 'Doing now' : 'Last thing it did') + '</span>' + escapeTaskText(text) + '</div>';
+    }
 
     const know = Array.isArray(extra.knowledge) && extra.knowledge.length
         ? extra.knowledge.map(it => '<div class="task-log-row"><span class="task-log-t">' + escapeTaskText(it.k) + '</span>' + escapeTaskText(it.v) + '</div>').join('')
-        : '<div class="task-dim">Nothing saved yet. The AI saves findings with <code>remember-game</code>.</div>';
+        : '<div class="task-dim">Nothing saved yet. The AI saves what it learns about the game with <code>remember-game</code>.</div>';
 
-    // Run log: step verdicts and every tool call / narration, in time order.
     const events = [];
     steps.forEach(st => events.push({ at: st.at, kind: 'step', st }));
     activity.forEach(ev => events.push({ at: ev.at, kind: ev.tool === 'report' ? 'report' : 'tool', ev }));
@@ -1203,36 +1226,34 @@ function renderTask(task, extra) {
         const t = '<span class="task-log-t">' + taskClock(task, e.at) + '</span>';
         if (e.kind === 'step') {
             const st = e.st, cls = st.verify === 'pass' ? 'ok' : st.verify === 'fail' ? 'no' : 'pt';
-            const vb = st.verify === 'pass' ? 'pass' : st.verify === 'fail' ? 'reject' : 'partial';
-            const txt = (st.action || st.plan || '(step)') + (st.observation ? ' → ' + st.observation : '');
-            return '<div class="task-log-row">' + t + '<span class="task-log-txt">' + escapeTaskText(txt) + '</span><span class="task-log-end task-log-' + cls + '">' + vb + '</span></div>';
+            const vb = st.verify === 'pass' ? 'worked' : st.verify === 'fail' ? 'failed' : 'partly';
+            const txt = 'Attempt ' + st.n + ': ' + (st.action || st.plan || '(no detail)') + (st.observation ? ' → ' + st.observation : '');
+            return '<div class="task-log-row task-log-row--step">' + t + '<span class="task-log-txt">' + escapeTaskText(txt) + '</span><span class="task-log-end task-log-' + cls + '">' + vb + '</span></div>';
         }
         if (e.kind === 'report')
-            return '<div class="task-log-row task-log-row--report">' + t + '<span class="task-log-txt">▸ ' + escapeTaskText(e.ev.summary) + '</span></div>';
-        return '<div class="task-log-row task-log-row--tool">' + t + '<span class="task-log-txt">' + escapeTaskText(e.ev.tool + (e.ev.summary ? ' ' + e.ev.summary : '')) + '</span><span class="task-log-end task-log-' + (e.ev.ok ? 'ok' : 'no') + '">' + (e.ev.ok ? '✓' : '✗') + '</span></div>';
-    }).join('') || '<div class="task-dim">Waiting for the AI’s first action…</div>';
+            return '<div class="task-log-row task-log-row--report">' + t + '<span class="task-log-txt">AI says: ' + escapeTaskText(e.ev.summary) + '</span></div>';
+        return '<div class="task-log-row task-log-row--tool">' + t + '<span class="task-log-txt">' + escapeTaskText(e.ev.tool + (e.ev.summary ? ' ' + e.ev.summary : '')) + '</span><span class="task-log-end task-log-' + (e.ev.ok ? 'ok' : 'no') + '">' + (e.ev.ok ? 'ok' : 'error') + '</span></div>';
+    }).join('') || '<div class="task-dim">The AI hasn’t done anything yet.</div>';
 
     const stat = (v, l) => '<div class="task-stat"><div class="task-stat-v">' + v + '</div><div class="task-stat-l">' + l + '</div></div>';
     const clientChip = extra.client
         ? '<span class="task-chip"><span class="task-chip-dot"></span>' + escapeTaskText(extra.client.username || '?') + ' · ' + escapeTaskText(extra.client.placeName || extra.client.placeId || '?') + '</span>'
-        : '<span class="task-chip task-chip--off">no client connected</span>';
+        : '<span class="task-chip task-chip--off">no game connected</span>';
 
     const prevLog = body.querySelector('.task-log');
     const stick = !prevLog || prevLog.scrollHeight - prevLog.scrollTop - prevLog.clientHeight < 24;
     const prevTop = prevLog ? prevLog.scrollTop : 0;
 
     body.innerHTML =
-        '<div class="task-chips">' + clientChip + '<span class="task-chip">task ' + escapeTaskText(task.id) + '</span></div>'
+        '<div class="task-banner task-banner--' + state + '"><div class="task-banner-main"><div class="task-banner-h"><span class="task-banner-dot"></span>' + headline + '</div><div class="task-banner-sub">' + sub + '</div></div>' + btn + '</div>'
+        + '<div class="task-goalline"><div class="task-card-h">Goal</div><div class="task-goal">' + escapeTaskText(task.goal) + '</div>' + now + '<div class="task-chips">' + clientChip + '</div></div>'
         + '<div class="task-layout">'
-        +   '<div class="task-ring-wrap">' + taskRingSvg(task) + '</div>'
+        +   '<div class="task-ring-wrap">' + taskRingSvg(task, state)
+        +     '<div class="task-legend"><span><i class="task-lg task-lg--ok"></i>worked</span><span><i class="task-lg task-lg--no"></i>failed</span><span><i class="task-lg task-lg--pt"></i>partly</span><span><i class="task-lg task-lg--empty"></i>not used</span></div></div>'
         +   '<div class="task-col">'
-        +     '<div class="task-card task-goalcard"><div class="task-card-h">Goal</div><div class="task-goal">' + escapeTaskText(task.goal) + '</div>'
-        +       '<span class="task-badge ' + badge[0] + '">' + badge[1] + '</span>'
-        +       (nowText ? '<div class="task-now"><span class="task-now-dot"></span><span class="task-now-k">Now</span>' + escapeTaskText(nowText) + '</div>' : '')
-        +     '</div>'
-        +     '<div class="task-stats">' + stat(String(iter).padStart(2, '0') + '<small> / ' + total + '</small>', 'Iteration') + stat(elapsed, 'Elapsed') + stat(passRate, 'Pass rate') + stat((100 - pct) + '%', 'Budget left') + '</div>'
-        +     '<div class="task-two"><div class="task-card"><div class="task-card-h">Stop conditions</div>' + conds + '</div><div class="task-card"><div class="task-card-h">Knowledge saved</div><div class="task-know">' + know + '</div></div></div>'
-        +     '<div class="task-card"><div class="task-card-h">Run log</div><div class="task-log">' + log + '</div></div>'
+        +     '<div class="task-stats">' + stat(iter + '<small> / ' + total + '</small>', 'Attempts used') + stat(elapsed, 'Time') + stat(worked + '<small> of ' + steps.length + '</small>', 'Attempts that worked') + stat(failed + partly, 'Failed or partly') + '</div>'
+        +     '<div class="task-card"><div class="task-card-h">What it did</div><div class="task-log">' + log + '</div></div>'
+        +     '<div class="task-card"><div class="task-card-h">What it learned about this game</div><div class="task-know">' + know + '</div></div>'
         +   '</div>'
         + '</div>';
 

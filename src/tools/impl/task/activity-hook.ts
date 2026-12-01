@@ -1,5 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { recordActivity } from "./store.js";
+import { USER_STOP_MESSAGE, readActiveTask, recordActivity } from "./store.js";
 
 // Tools that must not appear in the feed: the loop's own tools (they are the
 // feed), and pure housekeeping that adds noise.
@@ -35,20 +35,26 @@ export function installActivityToolHook(server: McpServer): void {
         const cb = args[cbIndex];
         if (typeof name === "string" && typeof cb === "function" && !SKIP.has(name)) {
             args[cbIndex] = function (this: unknown, ...cbArgs: unknown[]) {
-                const summary = summarizeInput(cbArgs[0]);
-                let result: unknown;
-                try {
-                    result = (cb as (...a: unknown[]) => unknown).apply(this, cbArgs);
-                }
-                catch (err) {
-                    void recordActivity(name, summary, false).catch(() => undefined);
-                    throw err;
-                }
-                Promise.resolve(result).then((r) => {
-                    const failed = Boolean(r && typeof r === "object" && (r as { isError?: boolean }).isError);
-                    return recordActivity(name, summary, !failed);
-                }, () => recordActivity(name, summary, false)).catch(() => undefined);
-                return result;
+                return (async () => {
+                    // The user pressed Stop on the dashboard: refuse the call so the AI
+                    // actually stops. Lifted by Clear or by a new task-begin.
+                    const task = await readActiveTask().catch(() => null);
+                    if (task && task.status === "aborted" && task.endReason === "user") {
+                        return { content: [{ type: "text" as const, text: USER_STOP_MESSAGE }], isError: true };
+                    }
+                    const summary = summarizeInput(cbArgs[0]);
+                    let result: unknown;
+                    try {
+                        result = await (cb as (...a: unknown[]) => unknown).apply(this, cbArgs);
+                    }
+                    catch (err) {
+                        void recordActivity(name, summary, false).catch(() => undefined);
+                        throw err;
+                    }
+                    const failed = Boolean(result && typeof result === "object" && (result as { isError?: boolean }).isError);
+                    void recordActivity(name, summary, !failed).catch(() => undefined);
+                    return result;
+                })();
             };
         }
         return original(...args);

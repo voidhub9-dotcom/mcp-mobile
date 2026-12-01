@@ -1,5 +1,7 @@
 export type VerifyResult = "pass" | "fail" | "partial";
 export type TaskStatus = "running" | "done" | "aborted";
+export type EndReason = "done" | "budget" | "ai" | "user";
+export declare const QUIET_AFTER_SEC = 90;
 export interface TaskStep {
     n: number;
     plan?: string;
@@ -24,6 +26,7 @@ export interface Task {
     maxIterations: number;
     iteration: number;
     status: TaskStatus;
+    endReason?: EndReason;
     verifiedExit: boolean;
     steps: TaskStep[];
     now?: string;
@@ -48,5 +51,8 @@ export declare function addStep(input: StepInput): Promise<StepOutcome>;
 export declare function recordActivity(tool: string, summary: string, ok: boolean): Promise<void>;
 export declare function setNow(message: string): Promise<Task | null>;
 export declare function completeTask(): Promise<Task | null>;
-export declare function abortTask(): Promise<Task | null>;
+export declare function abortTask(reason?: "ai" | "user"): Promise<Task | null>;
+export declare function clearTask(): Promise<boolean>;
+export declare function idleSeconds(task: Task, now?: number): number;
+export declare const USER_STOP_MESSAGE: string;
 export declare function formatTask(task: Task, recentSteps?: number): string;

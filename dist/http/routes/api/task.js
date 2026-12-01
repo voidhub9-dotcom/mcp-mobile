@@ -1,5 +1,6 @@
 import { getRoutingClientId, resolveTargetClient } from "../../../bridge/handlers/shared/registry.js";
-import { readActiveTask } from "../../../tools/impl/task/store.js";
+import { readJsonBody } from "../../body.js";
+import { QUIET_AFTER_SEC, abortTask, clearTask, idleSeconds, readActiveTask } from "../../../tools/impl/task/store.js";
 import { readKnowledge } from "../../../tools/impl/knowledge/store.js";
 // Live view of the AI's current agent loop for the dashboard to poll: the task
 // itself, the client it is driving, and what has been saved to that game's
@@ -24,5 +25,40 @@ export async function GET(_req, res) {
         }
     }
     res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-    res.end(JSON.stringify({ task, client, knowledge: items }));
+    // idleSec is computed on the server so the dashboard never trusts its own clock
+    // to decide whether the AI is still working.
+    res.end(JSON.stringify({
+        task,
+        client,
+        knowledge: items,
+        idleSec: task ? idleSeconds(task) : 0,
+        quietAfterSec: QUIET_AFTER_SEC,
+    }));
+}
+// Dashboard buttons. "stop" ends a running task and makes the AI's next tool call
+// refuse; "clear" removes the task (and lifts a stop).
+export async function POST(req, res) {
+    let action = "";
+    try {
+        action = String((await readJsonBody(req)).action ?? "");
+    }
+    catch {
+        action = "";
+    }
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Content-Type", "application/json");
+    if (action === "stop") {
+        const task = await abortTask("user");
+        res.writeHead(task ? 200 : 404);
+        res.end(JSON.stringify(task ? { ok: true, task } : { ok: false, error: "No task to stop." }));
+        return;
+    }
+    if (action === "clear") {
+        const cleared = await clearTask();
+        res.writeHead(200);
+        res.end(JSON.stringify({ ok: true, cleared }));
+        return;
+    }
+    res.writeHead(400);
+    res.end(JSON.stringify({ ok: false, error: "Unknown action. Use 'stop' or 'clear'." }));
 }

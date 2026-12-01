@@ -382,16 +382,12 @@
 
             <div class="view view--task" id="viewTask" style="display:none">
                 <div class="logs-header">
-                    <h2 class="logs-title">AI Agent Loop</h2>
-                    <div class="logs-controls">
-                        <button class="logs-btn logs-btn--live" id="taskLiveBtn">
-                            <div class="logs-live-dot"></div>
-                            Live
-                        </button>
-                    </div>
+                    <h2 class="logs-title">AI Loop</h2>
+                    <div class="logs-controls"><span class="task-updated" id="taskUpdated">Loading…</span></div>
                 </div>
+                <p class="task-intro">Follows your AI while it works. Everything here is what the AI actually did or said — nothing is guessed.</p>
                 <div class="task-body" id="taskBody">
-                    <div class="task-empty">No active task. The AI starts one with <code>task-begin</code> and updates it each step.</div>
+                    <div class="task-empty"><b>Nothing is running.</b><br>When your AI starts a task (<code>task-begin</code>) it shows up here and updates as it works.</div>
                 </div>
             </div>
 

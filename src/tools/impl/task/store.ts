@@ -16,6 +16,12 @@ const ITERATION_CEILING = 100;
 
 export type VerifyResult = "pass" | "fail" | "partial";
 export type TaskStatus = "running" | "done" | "aborted";
+// Why a task ended: the AI verified the goal ("done"), ran out of attempts
+// ("budget"), ended it itself ("ai"), or the user pressed Stop ("user").
+export type EndReason = "done" | "budget" | "ai" | "user";
+// A running task with no activity for this long is shown as quiet: the AI has
+// probably stopped, and the dashboard must not keep claiming it is working.
+export const QUIET_AFTER_SEC = 90;
 
 export interface TaskStep {
     n: number;
@@ -43,6 +49,7 @@ export interface Task {
     maxIterations: number;
     iteration: number;
     status: TaskStatus;
+    endReason?: EndReason;
     verifiedExit: boolean;
     steps: TaskStep[];
     // Live feed: what the AI is doing right now (task-report) and every tool call
@@ -127,6 +134,7 @@ export async function addStep(input: StepInput): Promise<StepOutcome> {
         let verdict: StepOutcome["verdict"] = "continue";
         if (task.iteration >= task.maxIterations) {
             task.status = "aborted";
+            task.endReason = "budget";
             verdict = "stop-budget";
         }
         await writeJsonAtomic(TASK_FILE, task);
@@ -175,6 +183,7 @@ export async function completeTask(): Promise<Task | null> {
         if (!task)
             return null;
         task.status = "done";
+        task.endReason = "done";
         task.verifiedExit = true;
         task.updatedAt = new Date().toISOString();
         await writeJsonAtomic(TASK_FILE, task);
@@ -182,17 +191,43 @@ export async function completeTask(): Promise<Task | null> {
     });
 }
 
-export async function abortTask(): Promise<Task | null> {
+export async function abortTask(reason: "ai" | "user" = "ai"): Promise<Task | null> {
     return withFileTransaction(TASK_FILE, async () => {
         const task = await readActiveTaskUnlocked();
         if (!task)
             return null;
-        task.status = "aborted";
+        if (task.status === "running") {
+            task.status = "aborted";
+            task.endReason = reason;
+        }
         task.updatedAt = new Date().toISOString();
         await writeJsonAtomic(TASK_FILE, task);
         return task;
     });
 }
+
+// Remove the task entirely (the dashboard's Clear). Also lifts a user stop.
+export async function clearTask(): Promise<boolean> {
+    return withFileTransaction(TASK_FILE, async () => {
+        try {
+            await fs.unlink(TASK_FILE);
+            return true;
+        }
+        catch {
+            return false;
+        }
+    });
+}
+
+export function idleSeconds(task: Task, now = Date.now()): number {
+    const last = new Date(task.updatedAt).getTime();
+    return Number.isFinite(last) ? Math.max(0, Math.floor((now - last) / 1000)) : 0;
+}
+
+// The text an AI gets once the user has pressed Stop. Used to refuse tool calls.
+export const USER_STOP_MESSAGE =
+    "STOPPED BY THE USER. They pressed Stop on the dashboard's AI Loop. Stop working now: do not call more tools and do not call task-begin. " +
+    "Tell the user you stopped and wait for their next instruction (they can press Clear on the dashboard or ask you to start new work).";
 
 // Read inside an existing file transaction (no extra lock).
 async function readActiveTaskUnlocked(): Promise<Task | null> {

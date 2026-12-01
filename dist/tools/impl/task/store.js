@@ -12,6 +12,9 @@ const MAX_STEPS = 200;
 const MAX_ACTIVITY = 80;
 const DEFAULT_MAX_ITERATIONS = 10;
 const ITERATION_CEILING = 100;
+// A running task with no activity for this long is shown as quiet: the AI has
+// probably stopped, and the dashboard must not keep claiming it is working.
+export const QUIET_AFTER_SEC = 90;
 function clampIterations(value) {
     const n = Math.floor(Number(value));
     if (!Number.isFinite(n) || n <= 0)
@@ -70,6 +73,7 @@ export async function addStep(input) {
         let verdict = "continue";
         if (task.iteration >= task.maxIterations) {
             task.status = "aborted";
+            task.endReason = "budget";
             verdict = "stop-budget";
         }
         await writeJsonAtomic(TASK_FILE, task);
@@ -114,23 +118,46 @@ export async function completeTask() {
         if (!task)
             return null;
         task.status = "done";
+        task.endReason = "done";
         task.verifiedExit = true;
         task.updatedAt = new Date().toISOString();
         await writeJsonAtomic(TASK_FILE, task);
         return task;
     });
 }
-export async function abortTask() {
+export async function abortTask(reason = "ai") {
     return withFileTransaction(TASK_FILE, async () => {
         const task = await readActiveTaskUnlocked();
         if (!task)
             return null;
-        task.status = "aborted";
+        if (task.status === "running") {
+            task.status = "aborted";
+            task.endReason = reason;
+        }
         task.updatedAt = new Date().toISOString();
         await writeJsonAtomic(TASK_FILE, task);
         return task;
     });
 }
+// Remove the task entirely (the dashboard's Clear). Also lifts a user stop.
+export async function clearTask() {
+    return withFileTransaction(TASK_FILE, async () => {
+        try {
+            await fs.unlink(TASK_FILE);
+            return true;
+        }
+        catch {
+            return false;
+        }
+    });
+}
+export function idleSeconds(task, now = Date.now()) {
+    const last = new Date(task.updatedAt).getTime();
+    return Number.isFinite(last) ? Math.max(0, Math.floor((now - last) / 1000)) : 0;
+}
+// The text an AI gets once the user has pressed Stop. Used to refuse tool calls.
+export const USER_STOP_MESSAGE = "STOPPED BY THE USER. They pressed Stop on the dashboard's AI Loop. Stop working now: do not call more tools and do not call task-begin. " +
+    "Tell the user you stopped and wait for their next instruction (they can press Clear on the dashboard or ask you to start new work).";
 // Read inside an existing file transaction (no extra lock).
 async function readActiveTaskUnlocked() {
     try {
