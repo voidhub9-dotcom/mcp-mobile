@@ -3,6 +3,13 @@ import { z } from "zod";
 import { getActiveClientId, resolveTargetClient } from "../../../bridge/handlers/shared/registry.js";
 import { toolTextResponse } from "../../factory.js";
 import { maxOutputCharsSchema } from "../../schemas.js";
+import path from "node:path";
+import fs from "node:fs/promises";
+import { DATA_DIR } from "../../../shared/data-dir.js";
+import {
+    classifyFeatures, extractCodes, fandomCandidateHosts, renderResearchReport, usefulCategories, wikiMatchesGame,
+    type GameDetails, type SourceText,
+} from "./insights.js";
 
 /**
  * research-game: builds a "feature map" of a Roblox game by browsing public
@@ -43,7 +50,7 @@ export interface ScriptBloxScript {
 const FETCH_TIMEOUT_MS = 10_000;
 const MAX_BING_RESULTS = 8;
 const MAX_WIKI_PAGES = 3;
-const WIKI_EXTRACT_CHARS = 2500;
+const WIKI_EXTRACT_CHARS = 6000;
 const BING_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 
 /** Fetch a URL as text with a timeout; returns null on any failure. */
@@ -483,26 +490,119 @@ export async function fandomWikiSearch(host: string, query: string): Promise<{ t
     }
 }
 
-/** Fetch plain-text extracts for wiki pages via the MediaWiki API. */
+/**
+ * Fetch plain-text extracts for wiki pages via the MediaWiki API. Full-page
+ * extracts come back one page per request, so pages are fetched in parallel.
+ */
 export async function fandomFetchExtracts(host: string, titles: string[]): Promise<WikiPage[]> {
-    if (titles.length === 0)
-        return [];
-    const url = `https://${host}/api.php?action=query&prop=extracts&explaintext=1&exsectionformat=plain&format=json&exlimit=${titles.length}&titles=${encodeURIComponent(titles.slice(0, 20).join("|"))}`;
-    const text = await fetchText(url, {}, 15_000);
+    const one = async (title: string): Promise<WikiPage | null> => {
+        const url = `https://${host}/api.php?action=query&prop=extracts&explaintext=1&exsectionformat=plain&format=json&redirects=1&titles=${encodeURIComponent(title)}`;
+        const text = await fetchText(url, {}, 15_000);
+        if (!text)
+            return null;
+        try {
+            const parsed = JSON.parse(text) as { query?: { pages?: Record<string, { title?: unknown; extract?: unknown }> } };
+            const page = Object.values(parsed.query?.pages ?? {})[0];
+            if (!page || typeof page.extract !== "string" || page.extract.trim().length === 0)
+                return null;
+            return { title: String(page.title ?? title), extract: page.extract.slice(0, WIKI_EXTRACT_CHARS) };
+        }
+        catch {
+            return null;
+        }
+    };
+    const pages = await Promise.all(titles.slice(0, 8).map(one));
+    return pages.filter((p): p is WikiPage => p !== null);
+}
+
+/** Site name and main page of a MediaWiki, or null when the host is not a wiki. */
+export async function fandomSiteInfo(host: string): Promise<{ siteName: string; mainPage: string } | null> {
+    const text = await fetchText(`https://${host}/api.php?action=query&meta=siteinfo&siprop=general&format=json`, {}, 8_000);
+    if (!text)
+        return null;
+    try {
+        const general = (JSON.parse(text) as { query?: { general?: { sitename?: unknown; mainpage?: unknown } } }).query?.general;
+        if (!general || typeof general.sitename !== "string")
+            return null;
+        return { siteName: general.sitename, mainPage: typeof general.mainpage === "string" ? general.mainpage : "Main Page" };
+    }
+    catch {
+        return null;
+    }
+}
+
+/** Content categories of a wiki with their page counts. */
+export async function fandomCategories(host: string): Promise<{ name: string; size: number }[]> {
+    const text = await fetchText(`https://${host}/api.php?action=query&list=allcategories&acprop=size&acmin=2&aclimit=300&format=json`);
     if (!text)
         return [];
     try {
-        const parsed = JSON.parse(text) as { query?: { pages?: Record<string, { title?: unknown; extract?: unknown }> } };
-        const pages = parsed.query?.pages ?? {};
-        return Object.values(pages)
-            .filter((page) => typeof page.extract === "string" && (page.extract as string).trim().length > 0)
-            .map((page) => ({
-                title: String(page.title ?? ""),
-                extract: (page.extract as string).slice(0, WIKI_EXTRACT_CHARS),
-            }));
+        const list = (JSON.parse(text) as { query?: { allcategories?: { "*"?: unknown; category?: unknown; size?: unknown; pages?: unknown }[] } }).query?.allcategories ?? [];
+        return list
+            .map((c) => ({ name: String(c["*"] ?? c.category ?? ""), size: Number(c.pages ?? c.size ?? 0) }))
+            .filter((c) => c.name.length > 0 && Number.isFinite(c.size));
     }
     catch {
         return [];
+    }
+}
+
+/** Page titles of a wiki (main namespace). */
+export async function fandomAllPages(host: string): Promise<string[]> {
+    const text = await fetchText(`https://${host}/api.php?action=query&list=allpages&apnamespace=0&apfilterredir=nonredirects&aplimit=500&format=json`);
+    if (!text)
+        return [];
+    try {
+        const list = (JSON.parse(text) as { query?: { allpages?: { title?: unknown }[] } }).query?.allpages ?? [];
+        return list.map((p) => (typeof p.title === "string" ? p.title : "")).filter(Boolean);
+    }
+    catch {
+        return [];
+    }
+}
+
+/** Wiki pages that usually describe the game loop, best first. */
+export function pickSystemPages(titles: string[], mainPage: string, limit = 6): string[] {
+    const priority = [
+        /^codes?$/i, /beginner|getting started|guide|tutorial|how to play/i, /gameplay|mechanics?/i,
+        /currenc|coins?|gems?|money/i, /rebirth|prestige/i, /pets?$/i, /eggs?$/i, /quests?|missions?/i,
+        /upgrades?/i, /worlds?|zones?|areas?|islands?|maps?/i, /game ?pass(es)?|shop/i, /trading/i, /events?/i,
+    ];
+    const picked: string[] = [mainPage];
+    for (const rx of priority) {
+        const match = titles.find((t) => rx.test(t) && !picked.includes(t));
+        if (match)
+            picked.push(match);
+        if (picked.length >= limit)
+            break;
+    }
+    return picked;
+}
+
+/** Full public details of a game from the games API. */
+export async function fetchGameDetails(universeId: number): Promise<GameDetails | null> {
+    const text = await fetchText(`https://games.roblox.com/v1/games?universeIds=${universeId}`);
+    if (!text)
+        return null;
+    try {
+        const entry = (JSON.parse(text) as { data?: Record<string, unknown>[] }).data?.[0];
+        if (!entry || typeof entry.name !== "string")
+            return null;
+        const creator = entry.creator as { name?: unknown } | undefined;
+        return {
+            name: entry.name.trim(),
+            universeId,
+            rootPlaceId: typeof entry.rootPlaceId === "number" ? entry.rootPlaceId : null,
+            description: typeof entry.description === "string" ? entry.description.trim() : undefined,
+            genre: typeof entry.genre === "string" ? entry.genre : undefined,
+            creator: creator && typeof creator.name === "string" ? creator.name : undefined,
+            visits: typeof entry.visits === "number" ? entry.visits : undefined,
+            playing: typeof entry.playing === "number" ? entry.playing : undefined,
+            updated: typeof entry.updated === "string" ? entry.updated : undefined,
+        };
+    }
+    catch {
+        return null;
     }
 }
 
@@ -608,25 +708,44 @@ export function compileFeatureMap(input: {
     return lines.join("\n");
 }
 
+const CACHE_DIR = path.join(DATA_DIR, "research-cache");
+const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+
+async function readCache(key: string): Promise<string | null> {
+    try {
+        const file = path.join(CACHE_DIR, `${key}.json`);
+        const raw = JSON.parse(await fs.readFile(file, "utf8")) as { at: number; report: string };
+        return Date.now() - raw.at < CACHE_TTL_MS ? raw.report : null;
+    }
+    catch {
+        return null;
+    }
+}
+
+async function writeCache(key: string, report: string): Promise<void> {
+    try {
+        await fs.mkdir(CACHE_DIR, { recursive: true });
+        await fs.writeFile(path.join(CACHE_DIR, `${key}.json`), JSON.stringify({ at: Date.now(), report }));
+    }
+    catch {
+        // cache is optional
+    }
+}
+
 export default function register(server: McpServer): void {
     server.registerTool("research-game", {
         title: "Research a game's features across the web",
-        description: "Builds a feature map of a Roblox game by browsing public sources: the Roblox game page, Bing web search across multiple sites (wikis, guides, official pages), and Fandom wiki APIs. Returns the game's systems, mechanics, items and progression with source links, so you can plan what to do in the game without the user supplying features manually. Uses the active client's game by default; also works without a connected client if placeId or gameName is provided.",
+        description: "Researches a Roblox game from public sources and returns a feature checklist grouped by game system (farming, currency, upgrades, rebirth, pets, eggs, quests, combat, zones, items, trading, shop/codes, events, idle rewards). Sources: the game's own Roblox description and stats, its Fandom wiki (found automatically: main page, codes, guides, system pages, content categories), ScriptBlox feature lists of scripts for that game, and web search. Each line says which sources mention it, and each system lists the map-remotes nameFilter to verify it in game. Results are leads, not verified facts. Cached for 6 hours (refresh=true to bypass). Uses the active client's game by default; works without a client if placeId or gameName is given.",
         inputSchema: z.object({
-            placeId: z
-                .number()
-                .describe("Roblox placeId of the game to research. Defaults to the active client's current game.")
-                .optional(),
-            gameName: z
-                .string()
-                .describe("Game name to search for. Optional — derived from placeId or the active client when omitted.")
-                .optional(),
+            placeId: z.number().describe("Roblox placeId of the game. Defaults to the active client's game.").optional(),
+            gameName: z.string().describe("Game name to search for. Optional when placeId or a client is available.").optional(),
+            focus: z.string().describe("Only show systems matching this word, e.g. 'pets', 'rebirth', 'codes'.").optional(),
+            refresh: z.boolean().describe("Ignore the 6-hour cache and research again.").optional(),
             maxOutputChars: maxOutputCharsSchema,
         }),
-    }, async ({ placeId, gameName, maxOutputChars }) => {
+    }, async ({ placeId, gameName, focus, refresh, maxOutputChars }) => {
         let resolvedPlaceId = placeId;
         let name = gameName;
-
         if (resolvedPlaceId === undefined || !name) {
             const target = resolveTargetClient(getActiveClientId());
             if (target) {
@@ -637,111 +756,115 @@ export default function register(server: McpServer): void {
             }
         }
         if (resolvedPlaceId === undefined && !name)
-            return toolTextResponse(
-                "Provide a placeId or gameName, or connect a Roblox client so the active game can be used.",
-                {},
-                true,
-            );
+            return toolTextResponse("Provide a placeId or gameName, or connect a Roblox client so the active game can be used.", {}, true);
 
+        const notes: string[] = [];
+        let game: GameDetails | null = null;
         let universeId: number | null = null;
-        let rootPlaceId: number | null = null;
         if (resolvedPlaceId !== undefined) {
             universeId = await resolveUniverseId(resolvedPlaceId);
-            if (universeId !== null) {
-                // The universe API gives the canonical game name and the root
-                // place — sub-places (e.g. "Some Game: Starter") inherit a
-                // name that pollutes searches, so prefer the real game name.
-                const universeInfo = await fetchUniverseInfo(universeId);
-                if (universeInfo) {
-                    rootPlaceId = universeInfo.rootPlaceId;
-                    name = universeInfo.name;
+            if (universeId !== null)
+                game = await fetchGameDetails(universeId);
+            if (!game)
+                notes.push("Roblox games API was unreachable; the game description and stats are missing.");
+        }
+        if (game)
+            name = game.name;
+        if (!name && resolvedPlaceId !== undefined)
+            name = await fetchGameNameFromPlace(resolvedPlaceId) ?? undefined;
+        if (!name)
+            return toolTextResponse("Could not resolve the game name. Provide gameName explicitly.", {}, true);
+        const details: GameDetails = { ...(game ?? { name }), name, placeId: resolvedPlaceId, universeId };
+
+        const cacheKey = `${universeId ?? "name"}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 60)}`;
+        if (!refresh) {
+            const cached = await readCache(cacheKey);
+            if (cached) {
+                const body = focus ? `${cached}\n\n(Cached report; focus is applied only on a fresh run: pass refresh=true.)` : `${cached}\n\n(Cached report from the last 6 hours; refresh=true to research again.)`;
+                return toolTextResponse(body, { maxOutputChars });
+            }
+        }
+
+        const searchName = sanitizeForSearch(name) || name;
+
+        // Independent lookups run in parallel: ScriptBlox, web search, wiki discovery.
+        const scriptsTask = (async () => {
+            const candidates = await scriptBloxSearch(searchName);
+            const matched = filterScriptsForGame(candidates, { gameName: name!, rootPlaceId: details.rootPlaceId ?? null });
+            return Promise.all(matched.slice(0, 5).map(async (script) => ({ ...script, featureLines: await fetchScriptBloxFeatures(script.id) })));
+        })();
+        const webTask = (async () => {
+            const seen = new Set<string>();
+            const results: SearchResult[] = [];
+            for (const query of [`${searchName} roblox wiki`, `${searchName} roblox guide how to play`]) {
+                for (const r of await webSearch(query)) {
+                    if (!seen.has(r.url)) {
+                        seen.add(r.url);
+                        results.push(r);
+                    }
+                }
+                if (results.length >= MAX_BING_RESULTS)
+                    break;
+            }
+            return filterRelevantResults(results, name!);
+        })();
+        const [gameScripts, web] = await Promise.all([scriptsTask, webTask]);
+
+        // Wiki: hosts seen in search results first, then guessed fandom subdomains.
+        const hosts = [...new Set([
+            ...web.filter((r) => r.host.endsWith(".fandom.com")).map((r) => r.host),
+            ...fandomCandidateHosts(name),
+        ])].slice(0, 8);
+        const infos = await Promise.all(hosts.map(async (host) => ({ host, info: await fandomSiteInfo(host) })));
+        const wikiHit = infos.find((x) => x.info && wikiMatchesGame(x.info.siteName, name!));
+        let wiki: { host: string; siteName: string; categories: { name: string; size: number }[]; pages: string[] } | undefined;
+        const sources: SourceText[] = [];
+        const codes: { code: string; page: string }[] = [];
+        if (details.description)
+            sources.push({ kind: "roblox", label: "game description", text: details.description });
+        if (wikiHit && wikiHit.info) {
+            const [categories, titles] = await Promise.all([fandomCategories(wikiHit.host), fandomAllPages(wikiHit.host)]);
+            const pages = await fandomFetchExtracts(wikiHit.host, pickSystemPages(titles, wikiHit.info.mainPage));
+            for (const page of pages) {
+                sources.push({ kind: "wiki", label: page.title, text: page.extract });
+                if (/codes?/i.test(page.title)) {
+                    for (const code of extractCodes(page.extract))
+                        codes.push({ code, page: page.title });
                 }
             }
-            if (!name)
-                name = await fetchGameNameFromPlace(resolvedPlaceId) ?? undefined;
+            const groups = usefulCategories(categories);
+            // Category names are themselves features ("Pets (54)", "Swords (12)").
+            sources.push({ kind: "wiki", label: "categories", text: groups.map((c) => `${c.name} (${c.size} pages)`).join("\n") });
+            wiki = { host: wikiHit.host, siteName: wikiHit.info.siteName, categories: groups, pages: pages.map((p) => p.title) };
         }
-        if (!name)
-            return toolTextResponse(
-                "Could not resolve the game name. Provide gameName explicitly.",
-                {},
-                true,
-            );
-
-        // Community scripts describe the game's features directly. Search
-        // ScriptBlox for this game, keep only scripts that target it, and
-        // pull each post's full feature list from its detail page.
-        const scriptSearchName = sanitizeForSearch(name) || name;
-        const scriptCandidates = await scriptBloxSearch(scriptSearchName);
-        const matchedScripts = filterScriptsForGame(scriptCandidates, {
-            gameName: name,
-            rootPlaceId,
-        });
-        const gameScripts: ScriptBloxScript[] = await Promise.all(
-            matchedScripts.slice(0, 4).map(async (script) => ({
-                ...script,
-                featureLines: await fetchScriptBloxFeatures(script.id),
-            })),
-        );
-
-        // Multi-site web research via Bing, with DuckDuckGo and Mojeek as
-        // fallbacks when Bing blocks or challenges the host. Emoji and other
-        // non-ASCII in game names confuse search engines, so queries use a
-        // sanitized copy.
-        const searchName = sanitizeForSearch(name) || name;
-        const rawSearches: SearchResult[] = [];
-        const seenUrls = new Set<string>();
-        for (const query of [
-            `${searchName} roblox wiki features`,
-            `${searchName} roblox how to play guide`,
-            `${searchName} roblox game mechanics list`,
-        ]) {
-            if (rawSearches.length >= MAX_BING_RESULTS)
-                break;
-            for (const result of await webSearch(query)) {
-                if (seenUrls.has(result.url))
-                    continue;
-                seenUrls.add(result.url);
-                rawSearches.push(result);
-            }
+        else
+            notes.push("No Fandom wiki found for this game (checked search results and likely wiki addresses).");
+        for (const script of gameScripts)
+            sources.push({ kind: "scripts", label: script.title, text: [script.title, ...(script.featureLines ?? [])].join("\n") });
+        for (const r of web) {
+            if (r.snippet)
+                sources.push({ kind: "web", label: r.url, text: r.snippet });
         }
-        // Search engines relax obscure queries into generic matches (a
-        // "Volleyball Legends" search degrades into pages about the sport),
-        // so keep only results that actually mention this game.
-        const searches = filterRelevantResults(rawSearches, name);
-        if (searches.length === 0 && gameScripts.length === 0)
-            return toolTextResponse(
-                `Web research found nothing relevant for "${name}" — every search provider (Bing, DuckDuckGo, Mojeek) was unreachable, blocked, or only returned generic content unrelated to this game, and no community scripts were found on ScriptBlox. The game may be too new or too small to have public documentation.`,
-                {},
-                true,
-            );
+        if (gameScripts.length === 0)
+            notes.push("ScriptBlox had no scripts for this game (or was unreachable).");
+        if (web.length === 0)
+            notes.push("Web search returned nothing relevant (providers blocked or the game is too small).");
 
-        // Fandom wiki deep-dive if any result points at one.
-        const fandomHost = searches.find((r) => r.host.endsWith("fandom.com"))?.host;
-        let wikiPages: WikiPage[] = [];
-        if (fandomHost) {
-            const found = await fandomWikiSearch(fandomHost, `${name} features guide`);
-            const guideTitles = found.map((entry) => entry.title);
-            const extra = guideTitles.length < MAX_WIKI_PAGES
-                ? await fandomWikiSearch(fandomHost, `${name} gameplay`)
-                : [];
-            const titles = [...guideTitles, ...extra.map((entry) => entry.title)]
-                .filter((value, index, array) => array.indexOf(value) === index)
-                .slice(0, MAX_WIKI_PAGES);
-            wikiPages = await fandomFetchExtracts(fandomHost, titles);
-        }
+        if (sources.length === 0)
+            return toolTextResponse(`Research found nothing for "${name}": ${notes.join(" ")} Explore in game instead: find-game-systems, get-game-guis, map-remotes.`, {}, true);
 
-        const featureMap = compileFeatureMap({
-            gameName: name,
-            placeId: resolvedPlaceId,
-            universeId,
-            searchResults: searches,
-            wikiHost: fandomHost,
-            wikiPages,
-            scripts: gameScripts,
+        const report = renderResearchReport({
+            game: details,
+            systems: classifyFeatures(sources, name),
+            wiki,
+            scripts: gameScripts.map((s) => ({ title: s.title, slug: s.slug, views: s.views, patched: s.isPatched, features: s.featureLines ?? [] })),
+            codes,
+            web: web.filter((r) => !r.host.endsWith(".fandom.com")).map((r) => ({ title: r.title, url: r.url, host: r.host })),
+            focus,
+            notes,
         });
-        return toolTextResponse(featureMap, {
-            maxOutputChars,
-            truncationHint: "Rerun research-game with a gameName plus narrower focus, or lower maxOutputChars is not the issue — the map is large.",
-        });
+        if (!focus)
+            await writeCache(cacheKey, report);
+        return toolTextResponse(report, { maxOutputChars, truncationHint: "Pass focus (e.g. 'pets') to see one system." });
     });
 }
