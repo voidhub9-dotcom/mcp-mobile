@@ -165,6 +165,15 @@ loadstring(game:HttpGet("http://localhost:16384/mobile-connector.luau"))("localh
 
 Deploy the MCP server to a free cloud service (Railway/Render). Your iPhone connects to it over HTTPS. See the [iOS Cloud Setup Guide](docs/setup-ios-cloud.md).
 
+#### Keep saved data across redeploys (Railway)
+
+Game knowledge (`remember-game`), the AI Loop state and your settings are saved on the server's disk. **Railway erases its container disk on every deploy**, so without a Volume they are lost each time.
+
+1. In your Railway service, add a **Volume** (any mount path, e.g. `/data`). Railway then sets `RAILWAY_VOLUME_MOUNT_PATH` and the server stores everything under `<volume>/roblox-mcp` automatically.
+2. Or set `MCP_DATA_DIR` to any folder you want (it wins over the volume).
+
+The server prints where it saves on startup, and the dashboard's AI Loop tab shows a warning while data is on Railway's temporary disk.
+
 ```lua
 -- In your Roblox executor:
 getgenv().BridgeURL = "https://YOUR-APP.up.railway.app"

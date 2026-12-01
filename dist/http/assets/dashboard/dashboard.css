@@ -2721,3 +2721,4 @@ body.decompiler-drag-active * {
 .task-log-ok { color: var(--task-green); } .task-log-no { color: var(--task-red); } .task-log-pt { color: var(--task-amber); }
 .task-dim { color: var(--text-tertiary); font: 13px/1.5 var(--sans); }
 @media (prefers-reduced-motion: reduce) { .task-banner--working .task-banner-dot { animation: none; } }
+.task-datawarn { margin-top: 18px; padding: 12px 14px; border: 1px solid rgba(242,184,75,.45); background: rgba(242,184,75,.07); border-radius: 12px; font-size: 12.5px; line-height: 1.5; color: var(--text-secondary); }

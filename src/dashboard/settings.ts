@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { withFileTransaction, writeJsonAtomic } from "../shared/atomic-json.js";
+import { DATA_DIR } from "../shared/data-dir.js";
 export const DASHBOARD_THEME_IDS = [
     "default",
     "claude",
@@ -62,7 +63,7 @@ export type DashboardSettingsInput = Partial<{
     fonts: unknown;
     backgroundMedia: unknown;
 }>;
-export const DASHBOARD_CONFIG_DIR = path.join(os.homedir(), ".roblox-mcp");
+export const DASHBOARD_CONFIG_DIR = DATA_DIR;
 export const DASHBOARD_SETTINGS_PATH = path.join(DASHBOARD_CONFIG_DIR, "dashboard-settings.json");
 export const DEFAULT_DASHBOARD_SETTINGS: DashboardSettings = {
     version: 1,

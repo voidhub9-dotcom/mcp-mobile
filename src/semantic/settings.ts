@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { withFileTransaction, writeJsonAtomic } from "../shared/atomic-json.js";
+import { DATA_DIR } from "../shared/data-dir.js";
 export type SemanticProvider = "openai" | "ollama";
 export interface SemanticSettings {
     enabled: boolean;
@@ -34,7 +35,7 @@ export type SemanticSettingsInput = Partial<{
     ollamaModel: unknown;
     saveEmbeddingsToDisk: unknown;
 }>;
-export const SEMANTIC_CONFIG_DIR = path.join(os.homedir(), ".roblox-mcp");
+export const SEMANTIC_CONFIG_DIR = DATA_DIR;
 export const SEMANTIC_SETTINGS_PATH = path.join(SEMANTIC_CONFIG_DIR, "semantic-search.json");
 export const DEFAULT_SEMANTIC_SETTINGS: SemanticSettings = {
     enabled: true,

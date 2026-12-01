@@ -1,5 +1,5 @@
-import os from "node:os";
 import path from "node:path";
+import { DATA_DIR } from "../../../shared/data-dir.js";
 import fs from "node:fs/promises";
 import crypto from "node:crypto";
 import { writeJsonAtomic, withFileTransaction } from "../../../shared/atomic-json.js";
@@ -7,7 +7,7 @@ import { writeJsonAtomic, withFileTransaction } from "../../../shared/atomic-jso
 // Verify -> (Remember) -> Done, with hard stop conditions (verified exit, or
 // the iteration budget). This gives the AI a backbone that converges and stops
 // instead of looping forever or declaring success early.
-const TASK_FILE = path.join(os.homedir(), ".roblox-mcp", "active-task.json");
+const TASK_FILE = path.join(DATA_DIR, "active-task.json");
 const MAX_STEPS = 200;
 const MAX_ACTIVITY = 80;
 const DEFAULT_MAX_ITERATIONS = 10;

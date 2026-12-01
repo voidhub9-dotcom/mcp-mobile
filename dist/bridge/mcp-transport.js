@@ -36,6 +36,7 @@ const SERVER_OPTIONS = {
         "11. Find code with script-grep (exact identifiers/regex) or semantic-search-scripts (behavior); then read just the relevant range with get-script-content (use startLine/endLine).",
         "12. Use get-data-by-code only for small, targeted value probes — prefer the specialized inspection tools above, and have the returned code return compact values, never whole instances or large tables.",
         "13. After execute / execute-file, verify effects with a small get-console-output (low limit) or a targeted get-data-by-code probe.",
+        "13b. To test a feature with numbers, call measure-feature once (probe = a number to read, enableCode, disableCode): it reads a baseline with the feature off, runs it on, then off again, and returns before/during/after rates per minute. Use it instead of many separate execute/get-data-by-code calls, then record the result with task-step.",
         "14. Keep tool outputs lean: prefer summaryOnly, filters, and low limits; only raise maxOutputChars when a single result truly needs it. Large/raw outputs degrade reasoning quality.",
         "15. For remote spying, use remote-spy with operation=list first. Start with summaryOnly=true and a low limit; narrow by name before requesting call arguments. If Cobalt is not available, the tool falls back to basic remote inventory mode.",
         "16. For mobile clients, call get-client-capabilities to check which tools are supported on the connected executor.",

@@ -6,6 +6,7 @@ import { initMcpClient } from "./custom-ai/mcp-client.js";
 import { installServerLogCapture } from "./http/server-logs.js";
 import { registerLocalDecompilerLifetime } from "./decompiler/local-process-lifetime.js";
 import { startGamePresenceWatcher } from "./discord/tool-hook.js";
+import { dataDirStatus } from "./shared/data-dir.js";
 installServerLogCapture();
 registerLocalDecompilerLifetime();
 import { HTTP_MODE, MCP_AUTH_TOKEN, WS_PORT } from "./config.js";
@@ -34,6 +35,12 @@ else {
     const server = createMcpServer();
     server.connect(transport);
     console.error("MCP Server started and connected via stdio.");
+}
+{
+    const data = dataDirStatus();
+    console.error(`  Saved data: ${data.dir} (${data.source}${data.persistent ? "" : ", NOT persistent"})`);
+    if (data.warning)
+        console.error(`  WARNING: ${data.warning}`);
 }
 void boot();
 startGamePresenceWatcher();

@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { compileCustomDecompilerWorkflow } from "./custom-workflow.js";
 import { withFileTransaction, writeJsonAtomic } from "../shared/atomic-json.js";
+import { DATA_DIR } from "../shared/data-dir.js";
 export const DECOMPILER_PROVIDER_IDS = [
     "builtin",
     "luaexpert",
@@ -15,7 +15,7 @@ export const DECOMPILER_PROVIDER_IDS = [
     "voidhub-balanced",
     "voidhub-disasm",
 ];
-export const DECOMPILER_CONFIG_DIR = path.join(os.homedir(), ".roblox-mcp");
+export const DECOMPILER_CONFIG_DIR = DATA_DIR;
 export const DECOMPILER_SETTINGS_PATH = path.join(DECOMPILER_CONFIG_DIR, "decompiler-settings.json");
 const DECOMPILER_SETTINGS_CACHE_MS = 1000;
 let decompilerSettingsCache = null;

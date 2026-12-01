@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { withFileTransaction, writeJsonAtomic } from "../shared/atomic-json.js";
-export const SEMANTIC_CONFIG_DIR = path.join(os.homedir(), ".roblox-mcp");
+import { DATA_DIR } from "../shared/data-dir.js";
+export const SEMANTIC_CONFIG_DIR = DATA_DIR;
 export const SEMANTIC_SETTINGS_PATH = path.join(SEMANTIC_CONFIG_DIR, "semantic-search.json");
 export const DEFAULT_SEMANTIC_SETTINGS = {
     enabled: true,

@@ -1166,7 +1166,8 @@ function renderTask(task, extra) {
     const body = document.getElementById('taskBody');
     if (!body) return;
     if (!task) {
-        body.innerHTML = '<div class="task-empty"><b>Nothing is running.</b><br>When your AI starts a task (<code>task-begin</code>) it shows up here and updates as it works. Tell it to begin with <code>task-begin</code> and give it a goal.</div>';
+        body.innerHTML = '<div class="task-empty"><b>Nothing is running.</b><br>When your AI starts a task (<code>task-begin</code>) it shows up here and updates as it works. Tell it to begin with <code>task-begin</code> and give it a goal.</div>'
+            + (extra && extra.data && extra.data.warning ? '<div class="task-datawarn">' + escapeTaskText(extra.data.warning) + '</div>' : '');
         return;
     }
     extra = extra || {};
@@ -1256,6 +1257,9 @@ function renderTask(task, extra) {
         +     '<div class="task-card"><div class="task-card-h">What it learned about this game</div><div class="task-know">' + know + '</div></div>'
         +   '</div>'
         + '</div>';
+
+    if (extra.data && extra.data.warning)
+        body.insertAdjacentHTML('beforeend', '<div class="task-datawarn">' + escapeTaskText(extra.data.warning) + '</div>');
 
     const newLog = body.querySelector('.task-log');
     if (newLog) newLog.scrollTop = stick ? newLog.scrollHeight : prevTop;

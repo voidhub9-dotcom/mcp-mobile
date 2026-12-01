@@ -1,5 +1,6 @@
 import { getRoutingClientId, resolveTargetClient } from "../../../bridge/handlers/shared/registry.js";
 import { readJsonBody } from "../../body.js";
+import { dataDirStatus } from "../../../shared/data-dir.js";
 import { QUIET_AFTER_SEC, abortTask, clearTask, idleSeconds, readActiveTask } from "../../../tools/impl/task/store.js";
 import { readKnowledge } from "../../../tools/impl/knowledge/store.js";
 // Live view of the AI's current agent loop for the dashboard to poll: the task
@@ -33,6 +34,7 @@ export async function GET(_req, res) {
         knowledge: items,
         idleSec: task ? idleSeconds(task) : 0,
         quietAfterSec: QUIET_AFTER_SEC,
+        data: (() => { const d = dataDirStatus(); return { persistent: d.persistent, onRailway: d.onRailway, writable: d.writable, warning: d.warning }; })(),
     }));
 }
 // Dashboard buttons. "stop" ends a running task and makes the AI's next tool call

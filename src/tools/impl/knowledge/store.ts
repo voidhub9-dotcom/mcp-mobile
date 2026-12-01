@@ -1,12 +1,12 @@
-import os from "node:os";
 import path from "node:path";
+import { DATA_DIR } from "../../../shared/data-dir.js";
 import fs from "node:fs/promises";
 import { writeJsonAtomic, withFileTransaction } from "../../../shared/atomic-json.js";
 
 // Persistent, per-game knowledge so a new session on the same game starts warm
 // instead of re-discovering everything. Keyed by placeId, stored next to the
 // other roblox-mcp state in the user's home dir.
-export const KNOWLEDGE_DIR = path.join(os.homedir(), ".roblox-mcp", "game-knowledge");
+export const KNOWLEDGE_DIR = path.join(DATA_DIR, "game-knowledge");
 
 // Union-merged free-text fact lists (flow is an ordered sequence and is replaced
 // as a whole when provided). Everything is plain strings so the model can write

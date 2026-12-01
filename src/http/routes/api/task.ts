@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "http";
 import { getRoutingClientId, resolveTargetClient } from "../../../bridge/handlers/shared/registry.js";
 import { readJsonBody } from "../../body.js";
+import { dataDirStatus } from "../../../shared/data-dir.js";
 import { QUIET_AFTER_SEC, abortTask, clearTask, idleSeconds, readActiveTask } from "../../../tools/impl/task/store.js";
 import { readKnowledge } from "../../../tools/impl/knowledge/store.js";
 
@@ -36,6 +37,7 @@ export async function GET(_req: IncomingMessage, res: ServerResponse): Promise<v
         knowledge: items,
         idleSec: task ? idleSeconds(task) : 0,
         quietAfterSec: QUIET_AFTER_SEC,
+        data: (() => { const d = dataDirStatus(); return { persistent: d.persistent, onRailway: d.onRailway, writable: d.writable, warning: d.warning }; })(),
     }));
 }
 

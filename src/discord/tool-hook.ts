@@ -13,6 +13,7 @@ const STAGE_BY_TOOL: Record<string, PresenceStage | "keep"> = {
     "get-data-by-code": "testing",
     "broadcast-get-data": "testing",
     "get-console-output": "testing",
+    "measure-feature": "testing",
     "click-button": "testing",
     "type-text-box": "testing",
     "get-ai-script-context": "reading",
