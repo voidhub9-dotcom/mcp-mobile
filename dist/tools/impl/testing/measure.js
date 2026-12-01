@@ -15,10 +15,14 @@ export function wrapAction(code) {
         `if not __ok then return "__MF_ERR__" .. tostring(__e) .. "__" end ` +
         `return "__MF_OK__"`;
 }
+// The connector serializes strings Lua-style, so quotes and newlines arrive escaped.
+function cleanMessage(raw) {
+    return raw.replace(/\\"/g, '"').replace(/\\n/g, " ").replace(/\\\\/g, "\\").trim();
+}
 export function parseProbeOutput(text) {
     const err = /__MF_ERR__([\s\S]*)__/.exec(text);
     if (err)
-        return { error: err[1].trim() || "probe code raised an error" };
+        return { error: cleanMessage(err[1]) || "probe code raised an error" };
     const ok = /__MF__(-?[0-9.]+(?:[eE][+-]?[0-9]+)?|nan|inf|-inf)__/.exec(text);
     if (!ok)
         return { error: `could not read a number from the probe result: ${text.slice(0, 120)}` };
@@ -29,7 +33,7 @@ export function parseProbeOutput(text) {
 export function parseActionOutput(text) {
     const err = /__MF_ERR__([\s\S]*)__/.exec(text);
     if (err)
-        return { ok: false, error: err[1].trim() || "code raised an error" };
+        return { ok: false, error: cleanMessage(err[1]) || "code raised an error" };
     return /__MF_OK__/.test(text) ? { ok: true } : { ok: false, error: `unexpected result: ${text.slice(0, 120)}` };
 }
 // Least-squares slope of value over time, in units per minute.
@@ -177,7 +181,7 @@ export function formatMeasurement(result, probeCode) {
         lines.push(`Stopped after turning it off: ${stop === "n/a" ? "can't tell (the value was not changing while on)" : stop === null ? "can't tell" : stop ? "yes" : "NO, the value kept changing"}`);
     }
     lines.push(`Failed readings: ${result.failedSamples}`);
-    lines.push(`Feature switched off at the end: ${result.disableRan ? "yes" : "NO, check it manually"}`);
+    lines.push(`Disable code ran at the end: ${result.disableRan ? "yes" : "NO, the feature may still be on, check it manually"}`);
     lines.push("These are measurements, not a verdict. Judge pass or fail against the pass condition you set.");
     return lines.join("\n");
 }

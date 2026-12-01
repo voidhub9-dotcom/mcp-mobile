@@ -22,6 +22,11 @@ test("parseProbeOutput reports probe errors and unreadable output", () => {
     assert.match(m.parseProbeOutput("hello").error, /could not read a number/);
 });
 
+test("error messages have the connector's string escapes removed", () => {
+    assert.equal(m.parseActionOutput('{ "__MF_ERR__ui:set: no flag named \\"AutoSell\\"__" }').error, 'ui:set: no flag named "AutoSell"');
+    assert.equal(m.parseProbeOutput('{ "__MF_ERR__line one\\nline two__" }').error, "line one line two");
+});
+
 test("parseActionOutput", () => {
     assert.deepEqual(m.parseActionOutput('{ "__MF_OK__" }'), { ok: true });
     assert.equal(m.parseActionOutput('{ "__MF_ERR__boom__" }').ok, false);
@@ -131,7 +136,7 @@ test("the report states the numbers and is not a verdict", async () => {
     assert.match(text, /During \(feature on\)/);
     assert.match(text, /Gain over baseline: \+1[12]\d\.\d\/min/);
     assert.match(text, /Stopped after turning it off: yes/);
-    assert.match(text, /Feature switched off at the end: yes/);
+    assert.match(text, /Disable code ran at the end: yes/);
     assert.match(text, /not a verdict/);
 });
 
@@ -196,4 +201,10 @@ test("measure-feature rejects an over-long run and empty code", async () => {
     assert.match(long.content[0].text, /Too long/);
     const empty = await tool.handler({ probe: "  ", enableCode: "a()", disableCode: "b()", baselineSeconds: 5, durationSeconds: 10, settleSeconds: 5, intervalSeconds: 3, threadContext: 8 }, {});
     assert.equal(empty.isError, true);
+});
+
+test("the AI Loop log describes a measure-feature call by what it measured", async () => {
+    const { summarizeInput } = await import("../dist/tools/impl/task/activity-hook.js");
+    assert.equal(summarizeInput({ probe: "return  game.Players.LocalPlayer\n.leaderstats.Coins.Value", enableCode: "x()" }), "return game.Players.LocalPlayer .leaderstats.Coins.Value");
+    assert.equal(summarizeInput({}), "");
 });
