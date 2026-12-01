@@ -1,3 +1,4 @@
+import { buildRemoteReport, type RemoteReportParams } from "../../../tools/impl/script/remote-report.js";
 import type { IncomingMessage, ServerResponse } from "http";
 import { GetResponseOfIdFromClient, SendArbitraryDataToClient, } from "../../../bridge/handlers/shared/communication.js";
 import { getActiveClients, getRoutingClientId, resolveTargetClient, setActiveClientId, } from "../../../bridge/handlers/shared/registry.js";
@@ -85,6 +86,22 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
             return jsonErr(res, "No active client found.");
         if (clientId)
             setActiveClientId(target.clientId);
+        if (type === "map-remotes") {
+            const index = getScriptSourceIndex({
+                clientId: target.clientId,
+                placeId: target.placeId,
+                jobId: target.jobId,
+            });
+            if (!index.hasFinishedMapping && params.allowIncomplete !== true) {
+                return jsonErr(res, `Still receiving script sources (${index.mappedSources}/${index.sourcesToMap}). Try again later.`);
+            }
+            if (index.scripts.length === 0)
+                return jsonErr(res, "No script sources have been received from the Roblox client yet.");
+            const partial = index.hasFinishedMapping ? undefined : `PARTIAL: only ${index.mappedSources} of ${index.sourcesToMap} script sources have arrived so far.`;
+            return jsonOk(res, {
+                result: resultText(buildRemoteReport(index.scripts, params as RemoteReportParams, partial), params, "Use nameFilter, a lower limit or fewer examples to narrow the report."),
+            });
+        }
         if (type === "script-grep") {
             const query = params.query as string;
             if (!query)

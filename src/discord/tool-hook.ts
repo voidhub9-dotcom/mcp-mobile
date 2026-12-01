@@ -14,6 +14,8 @@ const STAGE_BY_TOOL: Record<string, PresenceStage | "keep"> = {
     "broadcast-get-data": "testing",
     "get-console-output": "testing",
     "measure-feature": "testing",
+    "check-script": "testing",
+    "map-remotes": "reading",
     "click-button": "testing",
     "type-text-box": "testing",
     "get-ai-script-context": "reading",

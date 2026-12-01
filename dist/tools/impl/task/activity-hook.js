@@ -6,7 +6,7 @@ const SKIP = new Set([
     "list-clients", "discord-status",
 ]);
 // Short, single-line description of what a call was about, from its input.
-const KEYS = ["code", "source", "probe", "query", "pattern", "selector", "path", "script", "name", "remoteName", "operation", "goal", "placeId", "clientId", "phase"];
+const KEYS = ["code", "source", "probe", "nameFilter", "query", "pattern", "selector", "path", "script", "name", "remoteName", "operation", "goal", "placeId", "clientId", "phase"];
 export function summarizeInput(input) {
     if (!input || typeof input !== "object")
         return "";

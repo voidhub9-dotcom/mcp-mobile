@@ -41,6 +41,8 @@ import registerOrient from "./impl/inspection/orient.js";
 import registerDescribeScreen from "./impl/inspection/describe-screen.js";
 import registerTaskLoop from "./impl/task/task.js";
 import registerMeasureFeature from "./impl/testing/measure-feature.js";
+import registerMapRemotes from "./impl/inspection/map-remotes.js";
+import registerCheckScript from "./impl/script/check-script.js";
 import registerRememberGame from "./impl/knowledge/remember-game.js";
 import registerRecallGame from "./impl/knowledge/recall-game.js";
 export function registerAllTools(server) {
@@ -87,6 +89,8 @@ export function registerAllTools(server) {
     registerDescribeScreen(server);
     registerTaskLoop(server);
     registerMeasureFeature(server);
+    registerMapRemotes(server);
+    registerCheckScript(server);
     registerRememberGame(server);
     registerRecallGame(server);
 }
