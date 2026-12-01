@@ -57,7 +57,7 @@ function renderStatements(statements: Statement[], depth: number, gotoTargets: R
                 out.push(`${pad}until ${statement.condition}`);
                 break;
             case "numericFor":
-                out.push(`${pad}for r${statement.register} = ${statement.from}, ${statement.to}${statement.step !== "r?" ? `, ${statement.step}` : ""} do`);
+                out.push(`${pad}for r${statement.register} = ${statement.from}, ${statement.to}${statement.step !== "r?" && statement.step !== "1" ? `, ${statement.step}` : ""} do`);
                 out.push(...renderStatements(statement.body, depth + 1, gotoTargets));
                 out.push(`${pad}end`);
                 break;

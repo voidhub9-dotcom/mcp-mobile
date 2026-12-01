@@ -9,6 +9,7 @@
  */
 
 import { ByteReader, detectLegacyStringTable } from "./reader.js";
+import { type OpcodeEncoding, normalizeOpcodeEncoding } from "./encoding.js";
 
 export const LUAU_SIGNATURE = "\u001bLuau";
 
@@ -63,6 +64,8 @@ export interface LuauChunk {
     headerSize: number;
     /** Total bytes consumed by the parser — must equal the buffer length. */
     consumedBytes: number;
+    /** How opcodes were stored. Roblox-encoded chunks are rewritten to standard opcodes after parsing. */
+    opcodeEncoding?: OpcodeEncoding;
 }
 
 function readConstant(reader: ByteReader, strings: readonly string[]): LuauConstant {
@@ -292,8 +295,10 @@ export function parseLuauBytecode(data: Buffer): LuauChunk {
             const chunk = parseWithReader(data, headerSize, legacy);
             // A clean parse lands exactly at the end of the buffer; leftover
             // bytes mean the encoding guess was wrong.
-            if (chunk.consumedBytes === data.length)
+            if (chunk.consumedBytes === data.length) {
+                normalizeOpcodeEncoding(chunk);
                 return chunk;
+            }
             lastError = new Error(
                 `Encoding mismatch: parsed ${chunk.consumedBytes} of ${data.length} bytes`,
             );

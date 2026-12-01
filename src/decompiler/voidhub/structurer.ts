@@ -247,9 +247,29 @@ function conditionText(proto: LuauProto, instruction: DecodedInstruction, negate
 }
 
 /** Strip a redundant double negation, e.g. `not (not (x))` -> `x`. */
+const COMPARISON_FLIP: Record<string, string> = { "==": "~=", "~=": "==" };
+
+// Negate a condition, preferring a plain comparison flip (`a ~= b` -> `a == b`)
+// over wrapping in `not (...)` when the text is a single ==/~= comparison.
 function invertCondition(condition: string): string {
-    if (condition.startsWith("not (") && condition.endsWith(")"))
-        return condition.slice(5, -1);
+    if (condition.startsWith("not (") && condition.endsWith(")")) {
+        const inner = condition.slice(5, -1);
+        let depth = 0;
+        let balanced = true;
+        for (const ch of inner) {
+            if (ch === "(")
+                depth++;
+            else if (ch === ")" && --depth < 0) {
+                balanced = false;
+                break;
+            }
+        }
+        if (balanced && depth === 0)
+            return inner;
+    }
+    const simple = /^([^\s()]+) (==|~=) ([^\s()]+)$/.exec(condition);
+    if (simple)
+        return `${simple[1]} ${COMPARISON_FLIP[simple[2]]} ${simple[3]}`;
     return `not (${condition})`;
 }
 
@@ -266,6 +286,61 @@ function rawStatements(proto: LuauProto, block: BasicBlock, skipJump: boolean): 
             out.push({ kind: "raw", pc: instruction.index, text });
     }
     return out;
+}
+
+// The instructions that come BEFORE a block's terminating construct (for-prep,
+// conditional jump, loop test). Branches that build a structured statement used
+// to return without these, silently dropping the setup code in front of every
+// loop and `if`.
+function leadingStatements(proto: LuauProto, block: BasicBlock): Statement[] {
+    const out: Statement[] = [];
+    for (const instruction of block.instructions.slice(0, -1)) {
+        if (instruction.opName === "FORNLOOP" || instruction.opName === "FORGLOOP")
+            continue;
+        const text = instructionText(proto, instruction);
+        if (text !== "")
+            out.push({ kind: "raw", pc: instruction.index, text });
+    }
+    return out;
+}
+
+const SIMPLE_ASSIGNMENT = /^r(\d+) = (-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|"(?:[^"\\]|\\.)*"|true|false|nil|r\d+)$/;
+
+// If the last write to `register` in `lead` is a plain constant or register copy
+// and nothing after it reads or disturbs it, remove that statement and return the
+// value so it can be written straight into a loop header. Loop-control registers
+// are hidden from user code, so this is safe for them.
+function takeSimpleDefinition(lead: Statement[], register: number): string | undefined {
+    let defIndex = -1;
+    for (let i = lead.length - 1; i >= 0; i--) {
+        const st = lead[i]!;
+        if (st.kind !== "raw")
+            continue;
+        const m = /^r(\d+) = /.exec(st.text);
+        if (m && Number(m[1]) === register) {
+            defIndex = i;
+            break;
+        }
+    }
+    if (defIndex < 0)
+        return undefined;
+    const def = lead[defIndex] as { kind: "raw"; text: string };
+    const parsed = SIMPLE_ASSIGNMENT.exec(def.text);
+    if (!parsed)
+        return undefined;
+    const value = parsed[2]!;
+    const source = /^r(\d+)$/.exec(value);
+    for (let i = defIndex + 1; i < lead.length; i++) {
+        const st = lead[i]!;
+        if (st.kind !== "raw")
+            return undefined;
+        if (new RegExp(`\\br${register}\\b`).test(st.text))
+            return undefined;
+        if (source && new RegExp(`^r${source[1]} =`).test(st.text))
+            return undefined;
+    }
+    lead.splice(defIndex, 1);
+    return value;
 }
 
 function structureBlock(
@@ -293,13 +368,19 @@ function structureBlock(
         const bodyStart = last.index + 1;
         const loopEnd = last.index + 1 + last.d;
         const body = statementsBetween(proto, cfg, bodyStart, loopEnd, loopHeaders, visited);
+        // Luau lays a numeric loop out as [limit, step, index, variable] starting at A.
+        const lead = leadingStatements(proto, block);
+        const limit = takeSimpleDefinition(lead, last.a) ?? reg(last.a);
+        const step = takeSimpleDefinition(lead, last.a + 1) ?? reg(last.a + 1);
+        const from = takeSimpleDefinition(lead, last.a + 2) ?? reg(last.a + 2);
+        emitThenAdvance(lead);
         emitThenAdvance([
             {
                 kind: "numericFor",
-                register: last.a,
-                from: reg(last.a + 1),
-                to: reg(last.a + 2),
-                step: reg(last.a + 3),
+                register: last.a + 3,
+                from,
+                to: limit,
+                step,
                 body,
             },
         ]);
@@ -324,10 +405,14 @@ function structureBlock(
             if (id !== undefined)
                 visited.add(id);
         }
+        // The loop's FORGLOOP carries the variable count in the low 8 bits of its AUX word.
+        const closing = decodeInstructions(proto.code).find((ins) => ins.index === loopEnd && ins.opName === "FORGLOOP");
+        const variableCount = closing && closing.aux !== undefined && (closing.aux & 0xff) > 0 ? closing.aux & 0xff : 2;
+        emitThenAdvance(leadingStatements(proto, block));
         emitThenAdvance([
             {
                 kind: "genericFor",
-                registers: [base + 3, base + 4, base + 5],
+                registers: Array.from({ length: variableCount }, (_, i) => base + 3 + i),
                 iterator: reg(base),
                 body,
             },
@@ -347,9 +432,27 @@ function structureBlock(
             if (exitTarget !== undefined && exitTarget >= loopEnd) {
                 const condition = conditionText(proto, loopLast, true);
                 const bodyBlocks = statementsBetween(proto, cfg, block.end, loopEnd, loopHeaders, visited, block.start);
-                emitThenAdvance([
-                    { kind: "while", condition, body: bodyBlocks },
-                ]);
+                const loopLead = leadingStatements(proto, block);
+                if (loopLead.length === 0) {
+                    emitThenAdvance([
+                        { kind: "while", condition, body: bodyBlocks },
+                    ]);
+                }
+                else {
+                    // The test needs work done before it every iteration, which a bare
+                    // `while <cond>` cannot show, so keep it explicit.
+                    emitThenAdvance([
+                        {
+                            kind: "while",
+                            condition: "true",
+                            body: [
+                                ...loopLead,
+                                { kind: "if", condition: conditionText(proto, loopLast, false), body: [{ kind: "raw", pc: loopLast.index, text: "break" }] },
+                                ...bodyBlocks,
+                            ],
+                        },
+                    ]);
+                }
                 return out;
             }
         }
@@ -362,6 +465,31 @@ function structureBlock(
         const condition = conditionText(proto, last, false);
         const targetId = cfg.blockAt.get(jumpTargetIndex(last) ?? -1);
         if (targetId !== undefined) {
+            emitThenAdvance(leadingStatements(proto, block));
+            const target = jumpTargetIndex(last);
+            // Forward conditional: the jump skips a region, so the fall-through code is
+            // the "then" body, and execution rejoins at the jump target. If the region
+            // ends in a forward JUMP, that jump skips an else region and the code after
+            // it is the join. The join itself is left for the caller to emit in order.
+            if (target !== undefined && target > lastIndex) {
+                const guard = invertCondition(condition);
+                const tail = decodeInstructions(proto.code).find((ins) => ins.index + (ins.aux !== undefined ? 2 : 1) === target);
+                let elseRange: [number, number] | undefined;
+                if (tail && tail.index >= lastIndex && (tail.opName === "JUMP" || tail.opName === "JUMPX")) {
+                    const join = jumpTargetIndex(tail);
+                    if (join !== undefined && join > target)
+                        elseRange = [target, join];
+                }
+                const thenBody = statementsBetween(proto, cfg, lastIndex, target, loopHeaders, visited, enclosingWhile);
+                const elseBody = elseRange
+                    ? statementsBetween(proto, cfg, elseRange[0], elseRange[1], loopHeaders, visited, enclosingWhile)
+                    : undefined;
+                if (thenBody.length === 0 && elseBody && elseBody.length > 0)
+                    emitThenAdvance([{ kind: "if", condition, body: elseBody }]);
+                else
+                    emitThenAdvance([{ kind: "if", condition: guard, body: thenBody, ...(elseBody && elseBody.length > 0 ? { elseBody } : {}) }]);
+                return out;
+            }
             const thenBlock = cfg.blocks[targetId];
             const thenBody = structureBlock(proto, cfg, thenBlock, loopHeaders, visited, enclosingWhile);
             const elseBody = fallthroughId !== undefined

@@ -196,7 +196,7 @@ function renderInstruction(chunk: LuauChunk, proto: LuauProto, instruction: Deco
         case "SETLIST":
             return `r${b}:set_list(r${b + 1}, ${aux ?? 0})`;
         case "FORNPREP":
-            return `for r${a} = r${a + 1}, r${a + 2}, r${a + 3} do -- prep, goto ${jumpTargetIndex(instruction)}`;
+            return `for r${a + 3} = r${a + 2}, r${a}, r${a + 1} do -- prep, goto ${jumpTargetIndex(instruction)}`;
         case "FORNLOOP":
             return `end -- numeric for loop step, goto ${jumpTargetIndex(instruction)}`;
         case "FORGLOOP":

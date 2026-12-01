@@ -122,11 +122,11 @@ test("all profiles decompile a numeric for loop", () => {
     }
 
     const disasm = runVoidhubPipeline(bytecode, "disasm");
-    assert.match(disasm.source, /for r1 = r2, r3, r4 do/);
+    assert.match(disasm.source, /for r4 = r3, r1, r2 do/);
     assert.match(disasm.source, /r0 = r0 \+ 1/);
 
     const structured = runVoidhubPipeline(bytecode, "structured");
-    assert.match(structured.source, /for r1 = r2, r3, r4 do/);
+    assert.match(structured.source, /for r4 = r3, r1, r2 do/);
     assert.match(structured.source, /r0 = r0 \+ 1/);
     // The loop body must not be duplicated after the loop.
     const bodyMatches = structured.source.match(/r0 = r0 \+ 1/g) ?? [];
@@ -203,7 +203,7 @@ test("comparison jumps use the D operand for the offset and AUX for the second r
 
     const structured = runVoidhubPipeline(bytecode, "structured");
     assert.equal(structured.ok, true);
-    assert.match(structured.source, /if r0 ~= r1 then/);
+    assert.match(structured.source, /if r0 == r1 then/);
     assert.match(structured.source, /r2 = 5/);
 });
 
@@ -225,7 +225,7 @@ test("JUMPXEQK conditions decode the constant index and NOT flag from AUX", () =
 
     const structured = runVoidhubPipeline(bytecode, "structured");
     assert.equal(structured.ok, true);
-    assert.match(structured.source, /if not \(r0 == 1\) then/);
+    assert.match(structured.source, /if r0 == 1 then/);
     assert.match(structured.source, /r1 = 1/);
 });
 
@@ -245,7 +245,7 @@ test("generic for loops structure nested conditionals", () => {
 
     const structured = runVoidhubPipeline(bytecode, "structured");
     assert.equal(structured.ok, true);
-    assert.match(structured.source, /for r3, r4, r5 in r0 do/);
+    assert.match(structured.source, /for r3 in r0 do/);
     assert.match(structured.source, /if r3 then/);
     const forIdx = structured.source.indexOf("for r3");
     const ifIdx = structured.source.indexOf("if r3 then");
@@ -282,4 +282,20 @@ test("LOADN reads its signed 16-bit value from the D operand", () => {
     const disasm = runVoidhubPipeline(bytecode, "disasm");
     assert.match(disasm.source, /r0 = -1/);
     assert.match(disasm.source, /r1 = 300/);
+});
+
+test("setup instructions in front of an if are kept and the guard reads naturally", () => {
+    const code = [
+        word(2, 0, 0),      // 0: LOADNIL r0
+        word(2, 1, 0),      // 1: LOADNIL r1
+        word(30, 0, 2), 1,  // 2: JUMPIFNOTEQ r0, r1 -> 5 (aux = r1)
+        word(4, 2, 5),      // 4: LOADN r2, 5
+        word(22, 0, 0),     // 5: RETURN
+    ];
+    const out = runVoidhubPipeline(buildChunk({ code }), "structured");
+    assert.equal(out.ok, true);
+    assert.match(out.source, /r0 = nil/);
+    assert.match(out.source, /r1 = nil/);
+    assert.match(out.source, /if r0 == r1 then\s+r2 = 5\s+end/);
+    assert.doesNotMatch(out.source, /not \(r0 ~= r1\)/);
 });

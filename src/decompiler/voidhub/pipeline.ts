@@ -125,6 +125,9 @@ export function runVoidhubPipeline(bytecode: Buffer, profile: VoidhubProfile): V
     };
 
     const chunk = track("parse", () => parseLuauBytecode(bytecode));
+    if (chunk && stages[0]) {
+        stages[0].detail = `ok (bytecode v${chunk.bytecodeVersion}, opcodes: ${chunk.opcodeEncoding ?? "standard"})`;
+    }
     if (!chunk) {
         return {
             ok: false,
