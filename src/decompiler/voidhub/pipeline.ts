@@ -20,6 +20,7 @@ import { buildControlFlowGraph, findLoopHeaders } from "./cfg.js";
 import { structureProto, type StructuredProto, type Statement } from "./structurer.js";
 import { generateSource } from "./codegen.js";
 import { decodeInstructions, jumpTargetIndex } from "./opcodes.js";
+import { decompileChunkToLuau } from "./lift/decompile.js";
 
 export type VoidhubProfile = "disasm" | "balanced" | "structured";
 
@@ -96,11 +97,26 @@ function renderBalanced(chunk: LuauChunk): string {
     return lines.join("\n");
 }
 
-function renderStructured(chunk: LuauChunk): { source: string; ratio: number } {
-    const main = chunk.protos[chunk.mainIndex]!;
-    const structured = structureProto(main);
-    const source = generateSource(chunk, structured);
-    return { source, ratio: structured.structuredRatio };
+function renderStructured(chunk: LuauChunk): { source: string; ratio: number; engine: string } {
+    try {
+        const lifted = decompileChunkToLuau(chunk);
+        const banner = [
+            "-- Decompiled with VoidHub decompiler (Luau lifter)",
+            `-- Bytecode version ${chunk.bytecodeVersion}, ${chunk.protos.length} functions`,
+            "-- Names without debug info are generated: aN = parameter, vN = local.",
+        ];
+        if (lifted.unstructured > 0)
+            banner.push(`-- ${lifted.unstructured} jump(s) could not be structured; they are marked [unstructured].`);
+        const ratio = lifted.blocks > 0 ? Math.max(0, 1 - lifted.unstructured / lifted.blocks) : 1;
+        return { source: `${banner.join("\n")}\n\n${lifted.source}\n`, ratio, engine: "lifter" };
+    }
+    catch (error) {
+        // Fall back to the register-level structurer rather than failing.
+        const main = chunk.protos[chunk.mainIndex]!;
+        const structured = structureProto(main);
+        const note = `-- Luau lifter failed (${error instanceof Error ? error.message : String(error)}); showing register-level output.\n`;
+        return { source: note + generateSource(chunk, structured), ratio: structured.structuredRatio, engine: "register" };
+    }
 }
 
 /** Run the pipeline for one profile. Never throws — failures are reported. */

@@ -137,13 +137,13 @@ function instructionText(proto: LuauProto, instruction: DecodedInstruction): str
         case "POWK":
             return `${reg(a)} = ${reg(b)} ^ ${constantText(k[c])}`;
         case "AND":
-            return `${reg(a)} = ${reg(a)} and ${reg(b)}`;
+            return `${reg(a)} = ${reg(b)} and ${reg(c)}`;
         case "OR":
-            return `${reg(a)} = ${reg(a)} or ${reg(b)}`;
+            return `${reg(a)} = ${reg(b)} or ${reg(c)}`;
         case "ANDK":
-            return `${reg(a)} = ${reg(a)} and ${constantText(k[c])}`;
+            return `${reg(a)} = ${reg(b)} and ${constantText(k[c])}`;
         case "ORK":
-            return `${reg(a)} = ${reg(a)} or ${constantText(k[c])}`;
+            return `${reg(a)} = ${reg(b)} or ${constantText(k[c])}`;
         case "NOT":
             return `${reg(a)} = not ${reg(b)}`;
         case "MINUS":

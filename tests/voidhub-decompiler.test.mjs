@@ -122,14 +122,15 @@ test("all profiles decompile a numeric for loop", () => {
     }
 
     const disasm = runVoidhubPipeline(bytecode, "disasm");
-    assert.match(disasm.source, /for r4 = r3, r1, r2 do/);
+    assert.match(disasm.source, /for r3 = r3, r1, r2 do/);
     assert.match(disasm.source, /r0 = r0 \+ 1/);
 
     const structured = runVoidhubPipeline(bytecode, "structured");
-    assert.match(structured.source, /for r4 = r3, r1, r2 do/);
-    assert.match(structured.source, /r0 = r0 \+ 1/);
+    // Luau uses the index register (A+2) as the loop variable.
+    assert.match(structured.source, /for v3 = v3, v1, v2 do/);
+    assert.match(structured.source, /v0 = v0 \+ 1/);
     // The loop body must not be duplicated after the loop.
-    const bodyMatches = structured.source.match(/r0 = r0 \+ 1/g) ?? [];
+    const bodyMatches = structured.source.match(/v0 = v0 \+ 1/g) ?? [];
     assert.equal(bodyMatches.length, 1, "loop body should appear exactly once");
     assert.ok(structured.structuredRatio > 0, "structured ratio should be positive");
 });
@@ -158,14 +159,14 @@ test("structured profile reports a clean failure on garbage input", () => {
 });
 
 test("structured profile recovers while loops and keeps trailing code outside the body", () => {
-    // while r0 do r0 = false end; r1 = 1; return
+    // local x = nil; while x do x = false end; return 1
     const code = [
         word(2, 0, 0),    // 0: LOADNIL r0
         word(26, 0, 2),   // 1: JUMPIFNOT r0 -> 4 (offset in D)
         word(3, 0, 0),    // 2: LOADB r0, false
         word(24, 0, -3),  // 3: JUMPBACK -> 1
         word(4, 1, 1),    // 4: LOADN r1, 1
-        word(22, 0, 0),   // 5: RETURN
+        word(22, 1, 2),   // 5: RETURN r1, 1 value
     ];
     const bytecode = buildChunk({ code });
 
@@ -174,101 +175,75 @@ test("structured profile recovers while loops and keeps trailing code outside th
 
     const structured = runVoidhubPipeline(bytecode, "structured");
     assert.equal(structured.ok, true);
-    const src = structured.source;
-    const whileIdx = src.indexOf("while r0 do");
-    assert.ok(whileIdx !== -1, "while loop should be recovered");
-    const endIdx = src.indexOf("end", whileIdx);
-    const bodyIdx = src.indexOf("r0 = false");
-    assert.ok(bodyIdx > whileIdx && bodyIdx < endIdx, "loop body must sit inside the while");
-    const afterIdx = src.indexOf("r1 = 1");
-    assert.ok(afterIdx > endIdx, "code after the loop must not be swallowed into the loop body");
-    assert.equal(src.match(/r0 = false/g)?.length, 1, "loop body should appear exactly once");
+    assert.match(structured.source, /local v0 = nil\nwhile v0 do\n    v0 = false\nend\nreturn 1\n/);
 });
 
 test("comparison jumps use the D operand for the offset and AUX for the second register", () => {
-    // if r0 == r1 then r2 = 5 end; return
-    // compilers emit JUMPIFNOTEQ r0, r1 -> 5 to skip the then-branch
+    // function(a, b) local r; if a == b then r = 5 end; return r end
     const code = [
-        word(2, 0, 0),    // 0: LOADNIL r0
-        word(2, 1, 0),    // 1: LOADNIL r1
-        word(30, 0, 2),   // 2: JUMPIFNOTEQ r0, r1 -> 5
+        word(30, 0, 2),   // 0: JUMPIFNOTEQ r0, r1 -> 3
         1,                //    aux: second register is r1
-        word(4, 2, 5),    // 4: LOADN r2, 5
-        word(22, 0, 0),   // 5: RETURN
+        word(4, 2, 5),    // 2: LOADN r2, 5
+        word(22, 2, 2),   // 3: RETURN r2, 1 value
     ];
-    const bytecode = buildChunk({ code });
+    const bytecode = buildChunk({ code, numParams: 2 });
 
     const disasm = runVoidhubPipeline(bytecode, "disasm");
-    assert.match(disasm.source, /if r0 ~= r1 then goto 5/);
+    assert.match(disasm.source, /if r0 ~= r1 then goto 3/);
 
     const structured = runVoidhubPipeline(bytecode, "structured");
     assert.equal(structured.ok, true);
-    assert.match(structured.source, /if r0 == r1 then/);
-    assert.match(structured.source, /r2 = 5/);
+    assert.match(structured.source, /if a1 == a2 then\n    v2 = 5\nend\nreturn v2/);
 });
 
 test("JUMPXEQK conditions decode the constant index and NOT flag from AUX", () => {
-    // if r0 ~= 1 then r1 = 1 end; return
+    // function(a) local r; if a == 1 then r = 1 end; return r end
     const code = [
         word(79, 0, 2),       // 0: JUMPXEQKN r0, K0 (NOT) -> 3
         0x80000000,           //    aux: constant index 0 | NOT flag in the high bit
         word(4, 1, 1),        // 2: LOADN r1, 1
-        word(22, 0, 0),       // 3: RETURN
+        word(22, 1, 2),       // 3: RETURN r1, 1 value
     ];
-    const bytecode = buildChunk({
-        code,
-        constants: [numericConstant(1)],
-    });
+    const bytecode = buildChunk({ code, constants: [numericConstant(1)], numParams: 1 });
 
     const disasm = runVoidhubPipeline(bytecode, "disasm");
     assert.match(disasm.source, /if r0 ~= 1 then goto 3/);
 
     const structured = runVoidhubPipeline(bytecode, "structured");
     assert.equal(structured.ok, true);
-    assert.match(structured.source, /if r0 == 1 then/);
-    assert.match(structured.source, /r1 = 1/);
+    assert.match(structured.source, /if a1 == 1 then\n    v1 = 1\nend\nreturn v1/);
 });
 
 test("generic for loops structure nested conditionals", () => {
-    // for a, b, c in r0 do if r3 then r4 = 2 end end; return
+    // function(t) for k in t do if k then return k end end end
     const code = [
-        word(2, 0, 0),    // 0: LOADNIL r0
-        word(76, 0, 3),   // 1: FORGPREP r0 -> 5
-        word(4, 3, 1),    // 2: LOADN r3, 1
-        word(26, 3, 1),   // 3: JUMPIFNOT r3 -> 5
-        word(4, 4, 2),    // 4: LOADN r4, 2
-        word(58, 0, -4),  // 5: FORGLOOP r0 -> 2
-        1,                //    aux: 1 loop variable
-        word(22, 0, 0),   // 7: RETURN
+        word(6, 1, 0) | (0 << 16),  // 0: MOVE r1, r0
+        word(2, 2, 0),              // 1: LOADNIL r2
+        word(2, 3, 0),              // 2: LOADNIL r3
+        word(76, 1, 2),             // 3: FORGPREP r1 -> 6
+        word(26, 4, 1),             // 4: JUMPIFNOT r4 -> 6
+        word(22, 4, 2),             // 5: RETURN r4, 1 value
+        word(58, 1, -3),            // 6: FORGLOOP r1 -> 4
+        1,                          //    aux: 1 loop variable
+        word(22, 0, 1),             // 8: RETURN
     ];
-    const bytecode = buildChunk({ code });
-
-    const structured = runVoidhubPipeline(bytecode, "structured");
+    const structured = runVoidhubPipeline(buildChunk({ code, numParams: 1 }), "structured");
     assert.equal(structured.ok, true);
-    assert.match(structured.source, /for r3 in r0 do/);
-    assert.match(structured.source, /if r3 then/);
-    const forIdx = structured.source.indexOf("for r3");
-    const ifIdx = structured.source.indexOf("if r3 then");
-    const endIdx = structured.source.indexOf("end", ifIdx);
-    const bodyIdx = structured.source.indexOf("r4 = 2");
-    assert.ok(bodyIdx > forIdx && bodyIdx < endIdx, "nested if body must stay inside the for loop");
+    assert.match(structured.source, /for v4 in a1 do\n    if v4 then\n        return v4\n    end\nend/);
 });
 
 test("JUMPX uses the E operand and dead code after a forward jump is skipped", () => {
     const code = [
         word(4, 0, 1),   // 0: LOADN r0, 1
         67 | (2 << 8),   // 1: JUMPX -> 4 (offset lives in bits 8-31)
-        word(4, 1, 2),   // 2: LOADN r1, 2 (dead)
-        word(4, 2, 3),   // 3: LOADN r2, 3 (dead)
-        word(22, 0, 0),  // 4: RETURN
+        word(4, 0, 2),   // 2: LOADN r0, 2 (dead)
+        word(4, 0, 3),   // 3: LOADN r0, 3 (dead)
+        word(22, 0, 2),  // 4: RETURN r0, 1 value
     ];
-    const bytecode = buildChunk({ code });
-
-    const structured = runVoidhubPipeline(bytecode, "structured");
+    const structured = runVoidhubPipeline(buildChunk({ code }), "structured");
     assert.equal(structured.ok, true);
-    assert.match(structured.source, /r0 = 1/);
-    assert.doesNotMatch(structured.source, /r1 = 2/, "dead code must not be emitted");
-    assert.match(structured.source, /return/);
+    assert.match(structured.source, /return 1\n/);
+    assert.doesNotMatch(structured.source, /[23]\n/, "dead code must not be emitted");
 });
 
 test("LOADN reads its signed 16-bit value from the D operand", () => {
@@ -285,17 +260,15 @@ test("LOADN reads its signed 16-bit value from the D operand", () => {
 });
 
 test("setup instructions in front of an if are kept and the guard reads naturally", () => {
+    // function(a, b) local r = 7; if a == b then r = 5 end; return r end
     const code = [
-        word(2, 0, 0),      // 0: LOADNIL r0
-        word(2, 1, 0),      // 1: LOADNIL r1
-        word(30, 0, 2), 1,  // 2: JUMPIFNOTEQ r0, r1 -> 5 (aux = r1)
-        word(4, 2, 5),      // 4: LOADN r2, 5
-        word(22, 0, 0),     // 5: RETURN
+        word(4, 2, 7),      // 0: LOADN r2, 7
+        word(30, 0, 2), 1,  // 1: JUMPIFNOTEQ r0, r1 -> 4 (aux = r1)
+        word(4, 2, 5),      // 3: LOADN r2, 5
+        word(22, 2, 2),     // 4: RETURN r2, 1 value
     ];
-    const out = runVoidhubPipeline(buildChunk({ code }), "structured");
+    const out = runVoidhubPipeline(buildChunk({ code, numParams: 2 }), "structured");
     assert.equal(out.ok, true);
-    assert.match(out.source, /r0 = nil/);
-    assert.match(out.source, /r1 = nil/);
-    assert.match(out.source, /if r0 == r1 then\s+r2 = 5\s+end/);
-    assert.doesNotMatch(out.source, /not \(r0 ~= r1\)/);
+    assert.match(out.source, /local v2 = 7\nif a1 == a2 then\n    v2 = 5\nend\nreturn v2/);
+    assert.doesNotMatch(out.source, /not \(/);
 });

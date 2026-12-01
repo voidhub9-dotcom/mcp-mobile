@@ -135,7 +135,7 @@ export const DECOMPILER_PROVIDER_INFO: DecompilerProviderInfo[] = [
     {
         id: "voidhub-structured",
         label: "VoidHub (structured)",
-        description: "Built-in multi-stage decompiler: bytecode -> CFG -> loop/conditional recovery -> Luau-style source. Runs in-process, no network. Best output of the VoidHub profiles.",
+        description: "Built-in Luau decompiler: lifts bytecode to real Luau (nested expressions, method calls, table constructors, closures with upvalue names, if/elseif, while/repeat/for, and/or conditions, break/continue). Runs in-process, no network. Best output of the VoidHub profiles.",
         local: true,
         requiresApiKey: false,
         bodyFormat: "builtin",

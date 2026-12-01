@@ -174,13 +174,13 @@ function renderInstruction(chunk: LuauChunk, proto: LuauProto, instruction: Deco
         case "POWK":
             return `r${a} = r${b} ^ ${formatConstant(k[c])}`;
         case "AND":
-            return `r${a} = r${a} and r${b}`;
+            return `r${a} = r${b} and r${c}`;
         case "OR":
-            return `r${a} = r${a} or r${b}`;
+            return `r${a} = r${b} or r${c}`;
         case "ANDK":
-            return `r${a} = r${a} and ${formatConstant(k[c])}`;
+            return `r${a} = r${b} and ${formatConstant(k[c])}`;
         case "ORK":
-            return `r${a} = r${a} or ${formatConstant(k[c])}`;
+            return `r${a} = r${b} or ${formatConstant(k[c])}`;
         case "CONCAT":
             return `r${a} = concat(r${b} .. r${c})`;
         case "NOT":
@@ -194,9 +194,9 @@ function renderInstruction(chunk: LuauChunk, proto: LuauProto, instruction: Deco
         case "DUPTABLE":
             return `r${a} = dup_table(${formatConstant(k[d & 0xffff])})`;
         case "SETLIST":
-            return `r${b}:set_list(r${b + 1}, ${aux ?? 0})`;
+            return `r${a}[${aux ?? 0}...] = r${b}..(${c === 0 ? "top" : c - 1} values)`;
         case "FORNPREP":
-            return `for r${a + 3} = r${a + 2}, r${a}, r${a + 1} do -- prep, goto ${jumpTargetIndex(instruction)}`;
+            return `for r${a + 2} = r${a + 2}, r${a}, r${a + 1} do -- prep, goto ${jumpTargetIndex(instruction)}`;
         case "FORNLOOP":
             return `end -- numeric for loop step, goto ${jumpTargetIndex(instruction)}`;
         case "FORGLOOP":
