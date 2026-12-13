@@ -1,0 +1,6 @@
+__pycache__/
+.venv/
+island/
+*.rbxl
+*.rbxlx
+.ruff_cache/
