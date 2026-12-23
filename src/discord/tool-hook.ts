@@ -1,8 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { DEFAULT_DISCORD_USER_KEY } from "./config.js";
-import { getActiveClientId, getActiveClients, resolveTargetClient } from "../bridge/handlers/shared/registry.js";
+import { getActiveClients, getRoutingClientId, resolveTargetClient } from "../bridge/handlers/shared/registry.js";
 import type { RobloxClient } from "../bridge/types.js";
-import { STAGE_TEXT, clearStaleSessionOnStartup, clearUserPresence, getPresenceStatus, presenceEnabled, updateGamePresence, updateUserPresence, type PresenceGame, type PresenceStage } from "./discordPresence.js";
+import { STAGE_TEXT, clearStaleSessionOnStartup, clearUserPresence, getPresenceStatus, isPresencePaused, presenceEnabled, updateGamePresence, updateUserPresence, type PresenceGame, type PresenceStage } from "./discordPresence.js";
+import { getRpcSettings } from "./settings.js";
 
 // Maps MCP tool names to a work stage; the stage decides the "details" line on Discord.
 // Tools mapped to "keep" (housekeeping) leave the current line alone.
@@ -47,7 +48,7 @@ const STAGE_BY_TOOL: Record<string, PresenceStage | "keep"> = {
     "task-step": "keep",
     "task-report": "keep",
     "task-status": "keep",
-    "task-complete": "keep",
+    "task-complete": "finished",
     "task-abort": "keep",
     "client-screenshot": "exploring",
     "screenshot-window": "exploring",
@@ -89,16 +90,22 @@ function inGameNow(c: RobloxClient): boolean {
     return Boolean(c.pendingPollResolve) || Date.now() - c.lastHttpPoll < PRESENCE_CLIENT_FRESH_MS;
 }
 
-/** The game the active Roblox client is in, or null (no client, Termux shell, unknown place). */
+/** The game the pinned/active Roblox client is in, or null (no client, Termux shell, unknown place). */
 export function currentGame(): PresenceGame | null {
     try {
-        // Prefer the active client; skip non-game clients (e.g. the Termux shell, placeId 0).
-        let client = resolveTargetClient(getActiveClientId());
+        const liveGameClients = getActiveClients().filter((c) => c.placeId > 0 && inGameNow(c));
+        // Prefer the pinned/active client; skip non-game clients (e.g. the Termux shell, placeId 0).
+        let client = resolveTargetClient(getRoutingClientId());
         if (!client || !(client.placeId > 0) || !inGameNow(client))
-            client = getActiveClients().filter((c) => c.placeId > 0 && inGameNow(c)).sort((a, b) => b.lastRegistrationAt - a.lastRegistrationAt)[0] ?? null;
+            client = liveGameClients.sort((a, b) => b.lastRegistrationAt - a.lastRegistrationAt)[0] ?? null;
         if (!client)
             return null;
-        return { placeId: client.placeId, placeName: client.placeName || "Roblox" };
+        return {
+            placeId: client.placeId,
+            placeName: client.placeName || "Roblox",
+            ...(client.executor ? { executor: client.executor } : {}),
+            ...(liveGameClients.length > 0 ? { clientCount: liveGameClients.length } : {}),
+        };
     }
     catch {
         return null;
@@ -122,7 +129,7 @@ export function installPresenceToolHook(server: McpServer): void {
                 try {
                     if (stage === "keep") {
                         const game = currentGame();
-                        if (game)
+                        if (game && getRpcSettings().autoGamePresence)
                             updateGamePresence(DEFAULT_DISCORD_USER_KEY, game);
                     }
                     else
@@ -158,7 +165,7 @@ let missedChecks = 0;
 
 export function checkGamePresence(): void {
     try {
-        if (!presenceEnabled())
+        if (!presenceEnabled() || isPresencePaused() || !getRpcSettings().autoGamePresence)
             return;
         const game = currentGame();
         if (game) {

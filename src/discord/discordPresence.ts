@@ -1,7 +1,8 @@
-import { DISCORD_API_BASE, DISCORD_BUTTON_URL, DISCORD_CLIENT_ID, DISCORD_SHOW_GAME_BUTTON, PRESENCE_GAME_BUTTON_LABEL, DISCORD_SHOW_GAME_ICON, DISCORD_HTTP_TIMEOUT_MS, DISCORD_LARGE_IMAGE_KEY, DISCORD_PRESENCE_PLATFORM, PRESENCE_BUTTON_LABEL, type PresencePlatform, PRESENCE_IDLE_TIMEOUT_MS, PRESENCE_KEEPALIVE_MS, PRESENCE_LARGE_TEXT, PRESENCE_NAME, PRESENCE_STATE, PRESENCE_THROTTLE_MS, discordOAuthConfigured, } from "./config.js";
+import { DISCORD_API_BASE, DISCORD_CLIENT_ID, PRESENCE_GAME_BUTTON_LABEL, DISCORD_HTTP_TIMEOUT_MS, DISCORD_LARGE_IMAGE_KEY, type PresencePlatform, PRESENCE_IDLE_TIMEOUT_MS, PRESENCE_KEEPALIVE_MS, PRESENCE_LARGE_TEXT, PRESENCE_NAME, PRESENCE_STATE, PRESENCE_THROTTLE_MS, discordOAuthConfigured, } from "./config.js";
 import { presenceLogoImage, within } from "./app-assets.js";
 import { getGameIconUrl } from "./game-icon.js";
 import { getValidLink, refreshLink } from "./oauth.js";
+import { getRpcSettings, getRpcSettingsVersion, updateRpcSettings } from "./settings.js";
 import { getLink, saveLink, tokenStorageAvailable, type DiscordLink } from "./token-store.js";
 
 // Cloud Rich Presence ("VoidHub RPC") via Discord headless sessions.
@@ -18,6 +19,8 @@ import { getLink, saveLink, tokenStorageAvailable, type DiscordLink } from "./to
 const HEADLESS_SESSION_PATH = "/users/@me/headless-sessions";
 const HEADLESS_SESSION_DELETE_PATH = "/users/@me/headless-sessions/delete";
 const HEARTBEAT_INTERVAL_MS = 30_000;
+const REJECTION_COOLDOWN_MS = 30 * 60_000;
+const MAX_RETRY_AFTER_MS = 5 * 60_000;
 
 export interface PresenceActivity {
     name: string;
@@ -35,6 +38,8 @@ export interface PresenceActivity {
 export interface PresenceGame {
     placeId: number;
     placeName: string;
+    executor?: string | null;
+    clientCount?: number;
 }
 
 interface UserPresenceState {
@@ -42,42 +47,70 @@ interface UserPresenceState {
     lastActivityAt: number;
     lastPushAt: number;
     details: string;
+    stateLine: string;
     game: PresenceGame | null;
-    /** details + placeId of the last successful push, to detect changes. */
+    /** details + stateLine + placeId + settingsVersion of the last successful push. */
     pushedKey: string | null;
     timer: NodeJS.Timeout | null;
     inflight: boolean;
     /** The push currently talking to Discord, so a clear can wait for it. */
     inflightPromise?: Promise<unknown> | null;
     lastErrorLogAt: number;
+    lastError?: string | null;
+    lastErrorAt?: number | null;
+    lastSuccessAt?: number | null;
+    pushCount: number;
+    rateLimitUntil?: number;
     /** Last MCP tool call (0 = none yet). */
     lastToolAt?: number;
     /** Details text from the last tool call (e.g. "🛠️ Building a script"). */
     toolDetails?: string;
     /** Work stage of the last tool call, used to show "Finished a script". */
     lastStage?: PresenceStage | null;
-    /** Status set by the AI with the discord-status tool, and when it expires. */
+    /** Status set by the AI or user with discord-status / UI, and when it expires. */
     customDetails?: string | null;
+    customState?: string | null;
     customUntil?: number;
     /** The activity exactly as Discord echoed it back on the last successful push. */
     lastSaved?: unknown;
 }
 
-const states = new Map<string, UserPresenceState>();
-let heartbeat: NodeJS.Timeout | null = null;
-// Flipped off for the rest of the process if Discord rejects the button payload.
-let buttonsAccepted = true;
-// Flipped off if Discord rejects external (Roblox CDN) image URLs.
-let gameIconsAccepted = true;
-// Flipped off if Discord rejects the external logo URL.
-let logoUrlAccepted = true;
+interface LastErrorRecord {
+    message: string;
+    at: number;
+}
 
-function stateKey(details: string, game: PresenceGame | null): string {
-    return `${details}|${game?.placeId ?? ""}`;
+const states = new Map<string, UserPresenceState>();
+const lastErrors = new Map<string, LastErrorRecord>();
+let heartbeat: NodeJS.Timeout | null = null;
+// Temporary cooldowns if Discord rejects buttons / external icons / logo URLs.
+// Recover automatically after REJECTION_COOLDOWN_MS instead of locking out forever.
+let buttonsRejectedUntil = 0;
+let gameIconsRejectedUntil = 0;
+let logoUrlRejectedUntil = 0;
+
+function buttonsAccepted(): boolean {
+    return Date.now() >= buttonsRejectedUntil;
+}
+
+function gameIconsAccepted(): boolean {
+    return Date.now() >= gameIconsRejectedUntil;
+}
+
+function logoUrlAccepted(): boolean {
+    return Date.now() >= logoUrlRejectedUntil;
+}
+
+function stateKey(details: string, stateLine: string, game: PresenceGame | null): string {
+    return `${details}|${stateLine}|${game?.placeId ?? ""}|v${getRpcSettingsVersion()}`;
 }
 
 export function presenceEnabled(): boolean {
     return discordOAuthConfigured() && tokenStorageAvailable();
+}
+
+export function isPresencePaused(): boolean {
+    return getRpcSettings().paused;
 }
 
 export interface BuildActivityOptions {
@@ -87,6 +120,8 @@ export interface BuildActivityOptions {
     gameIconUrl?: string | null;
     /** Art Asset key or https URL for the VoidHub logo. */
     logo?: string;
+    /** Override the second line ("state"). */
+    state?: string | null;
 }
 
 /** Title shown in bold: the Roblox game's name when in a game, else "VoidHub RPC". */
@@ -94,25 +129,38 @@ export function presenceTitle(game: PresenceGame | null | undefined): string {
     return game?.placeName?.trim() ? truncate(game.placeName, 128) : PRESENCE_NAME;
 }
 
-/** Up to two buttons (Discord's limit): "See Game Page" for the current game, then "Get VoidHub". */
+/** Resolve the second ("state") line, expanding optional {executor} and {clients} tokens. */
+export function resolveStateLine(customState?: string | null, game?: PresenceGame | null): string {
+    const raw = (customState?.trim() || getRpcSettings().stateText || PRESENCE_STATE);
+    const executor = game?.executor?.trim() || "Roblox";
+    const clients = game?.clientCount && game.clientCount > 0 ? String(game.clientCount) : "1";
+    const expanded = raw
+        .replace(/\{executor\}/gi, executor)
+        .replace(/\{clients\}/gi, clients);
+    return truncate(expanded, 128);
+}
+
+/** Up to two buttons (Discord's limit): "See Game Page" for the current game, then the configured VoidHub button. */
 export function presenceButtons(game: PresenceGame | null | undefined): { label: string; url: string }[] {
+    const settings = getRpcSettings();
     const buttons: { label: string; url: string }[] = [];
-    if (DISCORD_SHOW_GAME_BUTTON && game && game.placeId > 0)
+    if (settings.showGameButton && game && game.placeId > 0)
         buttons.push({ label: PRESENCE_GAME_BUTTON_LABEL, url: `https://www.roblox.com/games/${game.placeId}` });
-    if (DISCORD_BUTTON_URL)
-        buttons.push({ label: PRESENCE_BUTTON_LABEL, url: DISCORD_BUTTON_URL });
+    if (settings.showVoidHubButton && settings.buttonUrl)
+        buttons.push({ label: settings.buttonLabel || "Get VoidHub", url: settings.buttonUrl });
     return buttons.slice(0, 2);
 }
 
 export function buildActivity(details: string, startMs: number, options: BuildActivityOptions = {}): PresenceActivity {
-    const includeButtons = options.includeButtons ?? buttonsAccepted;
+    const settings = getRpcSettings();
+    const includeButtons = options.includeButtons ?? buttonsAccepted();
     const activity: PresenceActivity = {
         name: presenceTitle(options.game),
         type: 0, // Playing
-        platform: DISCORD_PRESENCE_PLATFORM,
+        platform: settings.platform,
         ...(DISCORD_CLIENT_ID ? { application_id: DISCORD_CLIENT_ID } : {}),
         details: truncate(details, 128),
-        state: PRESENCE_STATE,
+        state: resolveStateLine(options.state, options.game),
         timestamps: { start: startMs },
         assets: { large_image: options.logo ?? DISCORD_LARGE_IMAGE_KEY, large_text: PRESENCE_LARGE_TEXT },
     };
@@ -176,9 +224,14 @@ function currentDetails(st: UserPresenceState, now: number): string {
     return IN_GAME_DETAILS;
 }
 
+function currentStateLine(st: UserPresenceState, now: number): string {
+    const customState = (st.customUntil ?? 0) > now ? st.customState : null;
+    return resolveStateLine(customState, st.game);
+}
+
 function touch(userKey: string, game: PresenceGame | null, details: string | null, fromTool: boolean, stage: PresenceStage | null = null): void {
     try {
-        if (!presenceEnabled())
+        if (!presenceEnabled() || isPresencePaused())
             return;
         const now = Date.now();
         let st = states.get(userKey);
@@ -188,11 +241,13 @@ function touch(userKey: string, game: PresenceGame | null, details: string | nul
                 lastActivityAt: now,
                 lastPushAt: 0,
                 details: details ?? IN_GAME_DETAILS,
+                stateLine: resolveStateLine(null, game),
                 game,
                 pushedKey: null,
                 timer: null,
                 inflight: false,
                 lastErrorLogAt: 0,
+                pushCount: 0,
                 lastToolAt: 0,
             };
             states.set(userKey, st);
@@ -210,6 +265,7 @@ function touch(userKey: string, game: PresenceGame | null, details: string | nul
             st.game = game;
         }
         st.details = currentDetails(st, now);
+        st.stateLine = currentStateLine(st, now);
         ensureHeartbeat();
         schedulePush(userKey, st, false);
     }
@@ -218,24 +274,69 @@ function touch(userKey: string, game: PresenceGame | null, details: string | nul
     }
 }
 
+export interface SetCustomStatusOptions {
+    state?: string | null;
+    durationMs?: number;
+}
+
 /**
- * Set (or clear, with null) the status line the AI chose with the discord-status
- * tool. It wins over automatic stages for CUSTOM_STATUS_MS or until replaced.
+ * Set (or clear, with null) the status line the AI or user chose with discord-status / UI.
+ * It wins over automatic stages for durationMs (default CUSTOM_STATUS_MS) or until replaced.
  */
-export function setCustomStatus(userKey: string, text: string | null, game: PresenceGame | null): { ok: boolean; reason?: string } {
+export function setCustomStatus(userKey: string, text: string | null, game: PresenceGame | null, opts: SetCustomStatusOptions = {}): { ok: boolean; reason?: string } {
     if (!presenceEnabled())
         return { ok: false, reason: "Discord isn't configured on this server." };
+    if (isPresencePaused())
+        return { ok: false, reason: "Discord RPC is currently paused. Resume it first." };
     const now = Date.now();
     touch(userKey, game, null, false);
     const st = states.get(userKey);
     if (!st)
         return { ok: false, reason: "Presence is not running." };
+    const durationMs = Number.isFinite(opts.durationMs)
+        ? Math.min(60 * 60_000, Math.max(60_000, Number(opts.durationMs)))
+        : CUSTOM_STATUS_MS;
     st.customDetails = text ? truncate(text, 128) : null;
-    st.customUntil = text ? now + CUSTOM_STATUS_MS : 0;
+    st.customState = text && opts.state?.trim() ? truncate(opts.state, 128) : null;
+    st.customUntil = text ? now + durationMs : 0;
     st.lastToolAt = now;
     st.details = currentDetails(st, now);
+    st.stateLine = currentStateLine(st, now);
     schedulePush(userKey, st, false);
     return { ok: true };
+}
+
+/** Pause or resume VoidHub RPC without unlinking Discord OAuth tokens. */
+export async function setPresencePaused(userKey: string, paused: boolean, game: PresenceGame | null = null): Promise<void> {
+    await updateRpcSettings({ paused });
+    if (paused) {
+        await clearUserPresence(userKey);
+    }
+    else if (game && presenceEnabled()) {
+        touch(userKey, game, null, false);
+    }
+}
+
+/** Force an immediate schedule refresh (e.g. after the user saves settings in /auth/discord). */
+export function refreshPresenceSettings(userKey: string, game: PresenceGame | null = null): void {
+    const st = states.get(userKey);
+    if (!presenceEnabled() || isPresencePaused())
+        return;
+    // Allow retrying previously rejected optional visuals/buttons after explicit user setting change.
+    buttonsRejectedUntil = 0;
+    gameIconsRejectedUntil = 0;
+    logoUrlRejectedUntil = 0;
+    if (st) {
+        const now = Date.now();
+        if (game)
+            st.game = game;
+        st.details = currentDetails(st, now);
+        st.stateLine = currentStateLine(st, now);
+        schedulePush(userKey, st, true);
+    }
+    else if (game && getRpcSettings().autoGamePresence) {
+        touch(userKey, game, null, false);
+    }
 }
 
 /**
@@ -264,10 +365,12 @@ function schedulePush(userKey: string, st: UserPresenceState, force: boolean): v
     if (st.timer || st.inflight)
         return; // the pending push will pick up the latest details
     const now = Date.now();
-    if (!force && stateKey(st.details, st.game) === st.pushedKey && now - st.lastPushAt < PRESENCE_KEEPALIVE_MS)
+    if (!force && stateKey(st.details, st.stateLine, st.game) === st.pushedKey && now - st.lastPushAt < PRESENCE_KEEPALIVE_MS)
         return;
-    // Clamp so a clock jump can never stall updates for longer than one throttle window.
-    const wait = Math.min(PRESENCE_THROTTLE_MS, Math.max(0, st.lastPushAt + PRESENCE_THROTTLE_MS - now));
+    // Respect both the 15s throttle and any Discord 429 Retry-After backoff.
+    const throttleWait = Math.min(PRESENCE_THROTTLE_MS, Math.max(0, st.lastPushAt + PRESENCE_THROTTLE_MS - now));
+    const rateLimitWait = st.rateLimitUntil ? Math.min(MAX_RETRY_AFTER_MS, Math.max(0, st.rateLimitUntil - now)) : 0;
+    const wait = Math.max(throttleWait, rateLimitWait);
     st.timer = setTimeout(() => {
         st.timer = null;
         void runPush(userKey, st);
@@ -276,24 +379,40 @@ function schedulePush(userKey: string, st: UserPresenceState, force: boolean): v
 }
 
 async function runPush(userKey: string, st: UserPresenceState): Promise<void> {
-    if (states.get(userKey) !== st)
-        return; // session ended meanwhile
+    if (states.get(userKey) !== st || isPresencePaused())
+        return; // session ended or paused meanwhile
     st.inflight = true;
     const details = st.details;
+    const stateLine = st.stateLine;
     const game = st.game;
     try {
-        const pending = pushPresence(userKey, details, st.sessionStart, game);
+        const pending = pushPresence(userKey, details, stateLine, st.sessionStart, game);
         st.inflightPromise = pending.catch(() => undefined);
         const saved = await pending;
-        if (saved !== undefined)
+        if (saved !== undefined) {
             st.lastSaved = saved;
-        st.pushedKey = stateKey(details, game);
+            st.lastSuccessAt = Date.now();
+            st.pushCount += 1;
+            st.lastError = null;
+            st.lastErrorAt = null;
+            st.rateLimitUntil = 0;
+            lastErrors.delete(userKey);
+        }
+        st.pushedKey = stateKey(details, stateLine, game);
     }
     catch (err) {
         const now = Date.now();
+        const typedErr = err as Error & { retryAfterMs?: number };
+        const message = typedErr.message || String(err);
+        st.lastError = message;
+        st.lastErrorAt = now;
+        lastErrors.set(userKey, { message, at: now });
+        if (typedErr.retryAfterMs && Number.isFinite(typedErr.retryAfterMs)) {
+            st.rateLimitUntil = now + Math.min(MAX_RETRY_AFTER_MS, Math.max(PRESENCE_THROTTLE_MS, typedErr.retryAfterMs));
+        }
         if (now - st.lastErrorLogAt > 60_000) {
             st.lastErrorLogAt = now;
-            console.error(`[Discord] Presence update failed for "${userKey}": ${(err as Error).message}`);
+            console.error(`[Discord] Presence update failed for "${userKey}": ${message}`);
         }
     }
     finally {
@@ -301,7 +420,7 @@ async function runPush(userKey: string, st: UserPresenceState): Promise<void> {
         st.inflightPromise = null;
         st.lastPushAt = Date.now(); // also on failure, so errors back off at the throttle rate
     }
-    if (states.get(userKey) === st && stateKey(st.details, st.game) !== st.pushedKey)
+    if (states.get(userKey) === st && !isPresencePaused() && stateKey(st.details, st.stateLine, st.game) !== st.pushedKey)
         schedulePush(userKey, st, false);
 }
 
@@ -314,18 +433,19 @@ async function discordPost(path: string, accessToken: string, body: unknown): Pr
     });
 }
 
-async function pushPresence(userKey: string, details: string, sessionStart: number, game: PresenceGame | null): Promise<unknown> {
+async function pushPresence(userKey: string, details: string, stateLine: string, sessionStart: number, game: PresenceGame | null): Promise<unknown> {
     let link = await getValidLink(userKey);
     if (!link)
         return undefined; // not linked (or token dead): silently skip
-    let logo = logoUrlAccepted ? ((await within(presenceLogoImage(), 3000)) ?? DISCORD_LARGE_IMAGE_KEY) : DISCORD_LARGE_IMAGE_KEY;
-    const wantIcon = DISCORD_SHOW_GAME_ICON && gameIconsAccepted && game !== null;
+    const settings = getRpcSettings();
+    let logo = logoUrlAccepted() ? ((await within(presenceLogoImage(), 3000)) ?? DISCORD_LARGE_IMAGE_KEY) : DISCORD_LARGE_IMAGE_KEY;
+    const wantIcon = settings.showGameIcon && gameIconsAccepted() && game !== null;
     let gameIconUrl = wantIcon ? await getGameIconUrl(game.placeId) : null;
     let useToken = true;
     let refreshed = false;
     for (let attempt = 0; attempt < 5; attempt++) {
         const body: { activities: PresenceActivity[]; token?: string } = {
-            activities: [buildActivity(details, sessionStart, { game, gameIconUrl, logo })],
+            activities: [buildActivity(details, sessionStart, { game, gameIconUrl, logo, state: stateLine })],
         };
         if (useToken && link.sessionToken)
             body.token = link.sessionToken;
@@ -351,24 +471,29 @@ async function pushPresence(userKey: string, details: string, sessionStart: numb
             continue;
         }
         if (resp.status === 400 && gameIconUrl && /image|asset|url/i.test(text)) {
-            gameIconsAccepted = false;
+            gameIconsRejectedUntil = Date.now() + REJECTION_COOLDOWN_MS;
             gameIconUrl = null;
             console.error("[Discord] Discord rejected the game icon URL; using the VoidHub logo instead.");
             continue;
         }
         if (resp.status === 400 && /^https:/i.test(logo) && logo !== gameIconUrl && /image|asset|url/i.test(text)) {
-            logoUrlAccepted = false;
+            logoUrlRejectedUntil = Date.now() + REJECTION_COOLDOWN_MS;
             logo = DISCORD_LARGE_IMAGE_KEY;
             console.error("[Discord] Discord rejected the logo URL; upload the logo as an Art Asset named " + DISCORD_LARGE_IMAGE_KEY + ".");
             continue;
         }
-        if (resp.status === 400 && buttonsAccepted && /button/i.test(text)) {
-            buttonsAccepted = false;
+        if (resp.status === 400 && buttonsAccepted() && /button/i.test(text)) {
+            buttonsRejectedUntil = Date.now() + REJECTION_COOLDOWN_MS;
             console.error("[Discord] Discord rejected the presence button; continuing without it.");
             continue;
         }
         if (resp.status === 429) {
-            throw new Error(`rate limited by Discord (retry after ${resp.headers.get("retry-after") ?? "?"}s)`);
+            const rawRetry = resp.headers.get("retry-after");
+            const retrySeconds = rawRetry ? Number.parseFloat(rawRetry) : NaN;
+            const err = new Error(`rate limited by Discord (retry after ${rawRetry ?? "?"}s)`) as Error & { retryAfterMs?: number };
+            if (Number.isFinite(retrySeconds) && retrySeconds > 0)
+                err.retryAfterMs = Math.ceil(retrySeconds * 1000);
+            throw err;
         }
         throw new Error(`Discord returned ${resp.status}: ${text.slice(0, 300)}`);
     }
@@ -382,9 +507,10 @@ async function pushPresence(userKey: string, details: string, sessionStart: numb
  */
 export async function sendTestPresence(userKey: string, details: string, game: PresenceGame | null): Promise<{ ok: boolean; error?: string }> {
     const now = Date.now();
+    const stateLine = resolveStateLine(null, game);
     let st = states.get(userKey);
     if (!st) {
-        st = { sessionStart: now, lastActivityAt: now, lastPushAt: 0, details, game, pushedKey: null, timer: null, inflight: false, lastErrorLogAt: 0 };
+        st = { sessionStart: now, lastActivityAt: now, lastPushAt: 0, details, stateLine, game, pushedKey: null, timer: null, inflight: false, lastErrorLogAt: 0, pushCount: 0 };
         states.set(userKey, st);
     }
     if (st.timer) {
@@ -393,22 +519,33 @@ export async function sendTestPresence(userKey: string, details: string, game: P
     }
     st.lastActivityAt = now;
     st.details = details;
+    st.stateLine = stateLine;
     st.game = game;
     ensureHeartbeat();
     st.inflight = true;
     try {
         if (!(await getValidLink(userKey)))
             return { ok: false, error: "No usable Discord token (not linked, or the refresh failed). Link again." };
-        const pending = pushPresence(userKey, details, st.sessionStart, game);
+        const pending = pushPresence(userKey, details, stateLine, st.sessionStart, game);
         st.inflightPromise = pending.catch(() => undefined);
         const saved = await pending;
-        if (saved !== undefined)
+        if (saved !== undefined) {
             st.lastSaved = saved;
-        st.pushedKey = stateKey(details, game);
+            st.lastSuccessAt = Date.now();
+            st.pushCount += 1;
+            st.lastError = null;
+            st.lastErrorAt = null;
+            lastErrors.delete(userKey);
+        }
+        st.pushedKey = stateKey(details, stateLine, game);
         return { ok: true };
     }
     catch (err) {
-        return { ok: false, error: (err as Error).message };
+        const message = (err as Error).message;
+        st.lastError = message;
+        st.lastErrorAt = Date.now();
+        lastErrors.set(userKey, { message, at: Date.now() });
+        return { ok: false, error: message };
     }
     finally {
         st.inflight = false;
@@ -437,7 +574,7 @@ async function deleteHeadlessSession(userKey: string, link: DiscordLink | null):
     }
 }
 
-/** End the user's presence session now (idle timeout, unlink). Never throws. */
+/** End the user's presence session now (idle timeout, unlink, pause, manual clear). Never throws. */
 export async function clearUserPresence(userKey: string): Promise<void> {
     const st = states.get(userKey);
     if (st?.timer)
@@ -486,11 +623,17 @@ function ensureHeartbeat(): void {
     heartbeat = setInterval(() => {
         const now = Date.now();
         for (const [userKey, st] of states) {
+            if (isPresencePaused()) {
+                void clearUserPresence(userKey);
+                continue;
+            }
             if (now - st.lastActivityAt > PRESENCE_IDLE_TIMEOUT_MS) {
                 console.error(`[Discord] "${userKey}" idle for ${Math.round(PRESENCE_IDLE_TIMEOUT_MS / 60_000)} min; clearing presence.`);
                 void clearUserPresence(userKey);
             }
             else if (now - st.lastPushAt >= PRESENCE_KEEPALIVE_MS) {
+                st.details = currentDetails(st, now);
+                st.stateLine = currentStateLine(st, now);
                 schedulePush(userKey, st, true);
             }
         }
@@ -502,16 +645,50 @@ function ensureHeartbeat(): void {
     heartbeat.unref?.();
 }
 
-export function getPresenceStatus(userKey: string): { active: boolean; pushInFlight: boolean; pushScheduled: boolean; details: string | null; game: PresenceGame | null; sessionStart: number | null; lastActivityAt: number | null; lastSaved: unknown } {
+export interface PresenceStatusSnapshot {
+    active: boolean;
+    paused: boolean;
+    pushInFlight: boolean;
+    pushScheduled: boolean;
+    details: string | null;
+    state: string | null;
+    stage: PresenceStage | null;
+    customStatusActive: boolean;
+    customUntil: number | null;
+    game: PresenceGame | null;
+    sessionStart: number | null;
+    lastActivityAt: number | null;
+    lastSuccessAt: number | null;
+    pushCount: number;
+    lastError: string | null;
+    lastErrorAt: number | null;
+    rateLimitUntil: number | null;
+    lastSaved: unknown;
+}
+
+export function getPresenceStatus(userKey: string): PresenceStatusSnapshot {
     const st = states.get(userKey);
+    const err = lastErrors.get(userKey);
+    const now = Date.now();
+    const customActive = Boolean(st?.customDetails && (st.customUntil ?? 0) > now);
     return {
         active: Boolean(st),
+        paused: isPresencePaused(),
         pushInFlight: Boolean(st?.inflight),
         pushScheduled: Boolean(st?.timer),
         details: st?.details ?? null,
+        state: st?.stateLine ?? null,
+        stage: st?.lastStage ?? null,
+        customStatusActive: customActive,
+        customUntil: customActive ? (st?.customUntil ?? null) : null,
         game: st?.game ?? null,
         sessionStart: st?.sessionStart ?? null,
         lastActivityAt: st?.lastActivityAt ?? null,
+        lastSuccessAt: st?.lastSuccessAt ?? null,
+        pushCount: st?.pushCount ?? 0,
+        lastError: st?.lastError ?? err?.message ?? null,
+        lastErrorAt: st?.lastErrorAt ?? err?.at ?? null,
+        rateLimitUntil: st?.rateLimitUntil && st.rateLimitUntil > now ? st.rateLimitUntil : null,
         lastSaved: st?.lastSaved ?? null,
     };
 }

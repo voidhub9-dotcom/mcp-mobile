@@ -347,3 +347,112 @@ test("unlinked users are a silent no-op", async () => {
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(calls.filter((c) => c.url.includes("headless")).length, 0);
 });
+
+test("persistent RPC settings customize state placeholders, buttons, platform, and pause/resume", async () => {
+    const settings = await import("../dist/discord/settings.js");
+    await store.saveLink("default", {
+        discordUserId: "999",
+        discordUsername: "VoidUser",
+        accessToken: "AT_SET",
+        refreshToken: "RT_SET",
+        expiresAt: Date.now() + 3_600_000,
+        scope: "openid sdk.social_layer_presence",
+        linkedAt: Date.now(),
+        sessionToken: "S_PAUSE",
+    });
+    await settings.updateRpcSettings({
+        stateText: "Running on {executor} ({clients} clients)",
+        platform: "android",
+        showGameButton: false,
+        showVoidHubButton: true,
+        buttonLabel: "My Hub",
+        buttonUrl: "https://example.test/hub",
+    });
+    const act = presence.buildActivity("Testing", 1, {
+        game: { placeId: 42, placeName: "Test Place", executor: "Delta", clientCount: 2 },
+    });
+    assert.equal(act.platform, "android");
+    assert.equal(act.state, "Running on Delta (2 clients)");
+    assert.deepEqual(act.buttons, [{ label: "My Hub", url: "https://example.test/hub" }]);
+
+    // Pause clears active session and suppresses new updates until resumed.
+    calls.length = 0;
+    installFetch((url) => url.endsWith("/headless-sessions")
+        ? json(200, { token: "S_RESUMED", activities: [] })
+        : json(204, {}));
+    await presence.setPresencePaused("default", true);
+    assert.equal(presence.isPresencePaused(), true);
+    presence.updateUserPresence("default", "Should be suppressed");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(presence.getPresenceStatus("default").active, false);
+    assert.equal(calls.filter((c) => c.url.endsWith("/headless-sessions")).length, 0);
+
+    await presence.setPresencePaused("default", false, { placeId: 42, placeName: "Test Place" });
+    assert.equal(presence.isPresencePaused(), false);
+    assert.equal(presence.getPresenceStatus("default").active, true);
+    await settings.resetRpcSettings();
+    await presence.clearUserPresence("default");
+});
+
+test("currentGame honors pin-client routing", async () => {
+    const registry = await import("../dist/bridge/handlers/shared/registry.js");
+    registry.resetRegistry();
+    const idA = registry.registerClient({ username: "A", userId: 1, placeId: 111, jobId: "j1", placeName: "Pinned Game", transport: "http", executor: "Delta" });
+    const idB = registry.registerClient({ username: "B", userId: 2, placeId: 222, jobId: "j2", placeName: "Other Game", transport: "http" });
+    registry.getClientById(idA).lastHttpPoll = Date.now();
+    registry.getClientById(idB).lastHttpPoll = Date.now();
+    registry.setActiveClientId(idB);
+    registry.setPinnedClientId(idA);
+    const g = hook.currentGame();
+    assert.equal(g?.placeId, 111);
+    assert.equal(g?.placeName, "Pinned Game");
+    assert.equal(g?.executor, "Delta");
+    assert.equal(g?.clientCount, 2);
+    registry.clearPinnedClient();
+    registry.resetRegistry();
+});
+
+test("429 Retry-After records lastError and rateLimitUntil", async () => {
+    await presence.clearUserPresence("default");
+    installFetch(() => new Response(JSON.stringify({ message: "Too Many Requests" }), {
+        status: 429,
+        headers: { "Content-Type": "application/json", "Retry-After": "45" },
+    }));
+    const res = await presence.sendTestPresence("default", "Testing 429", null);
+    assert.equal(res.ok, false);
+    assert.match(res.error, /rate limited/i);
+    const snap = presence.getPresenceStatus("default");
+    assert.match(snap.lastError, /rate limited/i);
+    assert.ok(snap.lastErrorAt > 0);
+    await presence.clearUserPresence("default");
+});
+
+test("discord-status MCP tool supports status, set with state/duration, clear, pause, and resume", async () => {
+    const { createMcpServer } = await import("../dist/bridge/mcp-transport.js");
+    const tool = createMcpServer()._registeredTools["discord-status"];
+    installFetch(() => json(200, { token: "S_TOOL", activities: [] }));
+
+    const st0 = await tool.handler({ action: "status" }, {});
+    assert.ok(!st0.isError);
+    assert.match(st0.content[0].text, /VoidHub RPC status:/);
+    assert.match(st0.content[0].text, /Linked: yes/);
+
+    const setRes = await tool.handler({ action: "set", phase: "spying", status: "Inspecting remotes", state: "Delta Mobile", durationMinutes: 25 }, {});
+    assert.ok(!setRes.isError);
+    assert.match(setRes.content[0].text, /📡 Inspecting remotes/);
+    assert.match(setRes.content[0].text, /Delta Mobile/);
+    assert.match(setRes.content[0].text, /25m/);
+    assert.equal(presence.getPresenceStatus("default").state, "Delta Mobile");
+
+    const pauseRes = await tool.handler({ action: "pause" }, {});
+    assert.ok(!pauseRes.isError);
+    assert.equal(presence.isPresencePaused(), true);
+
+    const resumeRes = await tool.handler({ action: "resume" }, {});
+    assert.ok(!resumeRes.isError);
+    assert.equal(presence.isPresencePaused(), false);
+
+    const clearRes = await tool.handler({ action: "clear" }, {});
+    assert.ok(!clearRes.isError);
+    await presence.clearUserPresence("default");
+});

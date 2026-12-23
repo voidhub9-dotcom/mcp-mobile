@@ -4251,6 +4251,42 @@ async function updateStatus() {
     } catch (e) {}
 }
 
+async function refreshDiscordRpcBadge() {
+    const badge = $('vhRpcNavBadge');
+    const sub = $('vhRpcCardSub');
+    const go = $('vhRpcCardStatus');
+    if (!badge && !sub && !go) return;
+    try {
+        const res = await fetch('/auth/discord/status', { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+        if (!res.ok) return;
+        const d = await res.json();
+        const p = d.presence || {};
+        if (!d.configured) {
+            if (badge) { badge.textContent = 'SETUP'; badge.style.background = ''; }
+            if (sub) sub.textContent = 'Add Discord OAuth env vars to enable Rich Presence.';
+            if (go) go.textContent = 'Setup';
+        } else if (!d.linked) {
+            if (badge) { badge.textContent = 'LINK'; badge.style.background = ''; }
+            if (sub) sub.textContent = 'Link Discord once — shows your game & AI activity automatically.';
+            if (go) go.textContent = 'Link';
+        } else if (d.paused) {
+            if (badge) { badge.textContent = 'PAUSED'; badge.style.background = 'rgba(245,158,11,0.22)'; badge.style.color = '#f59e0b'; }
+            if (sub) sub.textContent = 'Paused (linked as ' + (d.discordUsername || 'Discord') + '). Tap to resume.';
+            if (go) go.textContent = 'Paused';
+        } else if (p.active) {
+            const gameName = (d.preview && d.preview.title) || 'VoidHub RPC';
+            const details = (d.preview && d.preview.details) || 'Using VoidHub';
+            if (badge) { badge.textContent = 'LIVE'; badge.style.background = 'rgba(61,220,132,0.22)'; badge.style.color = '#3ddc84'; }
+            if (sub) sub.textContent = 'Live · ' + gameName + ' — ' + details;
+            if (go) go.textContent = 'Live';
+        } else {
+            if (badge) { badge.textContent = 'IDLE'; badge.style.background = ''; badge.style.color = ''; }
+            if (sub) sub.textContent = 'Linked (' + (d.discordUsername || 'Discord') + ') · goes live when a game connects.';
+            if (go) go.textContent = 'Open';
+        }
+    } catch (_) {}
+}
+
 setInterval(updateStatus, 2000);
 setInterval(() => {
     if (dashboardMode === 'client' && currentView === 'scripts' && !scriptsViewingFile) {
@@ -4258,9 +4294,11 @@ setInterval(() => {
     }
 }, 5000);
 setInterval(refreshDecompilerHealth, 2000);
+setInterval(refreshDiscordRpcBadge, 15000);
 
 themeSettings.initialize();
 loadSemanticSettings();
 updateStatus();
+refreshDiscordRpcBadge();
 setSidebarMode('home');
 showView('clients');

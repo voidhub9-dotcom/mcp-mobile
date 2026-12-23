@@ -3,7 +3,7 @@ import { type PresenceGame, type PresenceStage } from "./discordPresence.js";
 export declare function stageForTool(toolName: string): PresenceStage | "keep";
 /** The details line a tool call shows (kept for callers/tests). */
 export declare function actionForTool(toolName: string): string;
-/** The game the active Roblox client is in, or null (no client, Termux shell, unknown place). */
+/** The game the pinned/active Roblox client is in, or null (no client, Termux shell, unknown place). */
 export declare function currentGame(): PresenceGame | null;
 /**
  * Wrap `server.registerTool` so every tool handler first fires a presence

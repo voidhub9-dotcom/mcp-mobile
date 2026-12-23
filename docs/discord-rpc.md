@@ -124,7 +124,7 @@ The last line creates the key once and reuses it on every start.
    - **Discord said no**: the page shows Discord's exact error. See [Troubleshooting](#troubleshooting).
 5. After that, any MCP tool call (from Claude, the built-in `/ai` chat, or any MCP client) updates the presence automatically.
 
-The page also shows your link status, whether the presence is live, the connected Roblox game, and a preview of how your Discord card looks.
+The page shows a **live-updating preview** (with a real-time elapsed timer), link/presence/game status chips, last Discord error diagnostics, a **Quick Custom Status** box, **Pause / Resume** and **Clear now** controls, and a **Customize Presence** panel (custom state line with `{executor}` / `{clients}` placeholders, platform picker, game icon toggle, button toggles & custom button label/URL, and auto-show toggle). All settings are saved to `discord-rpc-settings.json` alongside your encrypted token file.
 
 To remove the link, open `/auth/discord` and choose **Unlink Discord**, or use curl:
 
@@ -138,13 +138,13 @@ Unlinking clears the live presence, revokes the tokens at Discord, and deletes t
 
 | Method | Path | Auth (when `MCP_AUTH_TOKEN` is set) | What it does |
 |--------|------|------|--------------|
-| `GET` | `/auth/discord` | Sign-in form, then the remembered-device cookie | The VoidHub RPC page: status, presence preview, and buttons |
+| `GET` | `/auth/discord` | Sign-in form, then the remembered-device cookie | The VoidHub RPC page: live preview, custom status, pause/resume, settings, diagnostics |
 | `GET` | `/auth/discord?start=1` | Cookie | Redirects straight to Discord with a one-time CSRF `state` |
-| `POST` | `/auth/discord` | `action=login` with `server_token`, otherwise the cookie | `login` (remember this device), `link` (go to Discord), `logout` |
+| `POST` | `/auth/discord` | `action=login` with `server_token`, otherwise Bearer or cookie | `login`, `link`, `logout`, `pause`, `resume`, `clear`, `status_set`, `status_clear`, `settings`, `settings_reset` |
 | `GET` | `/auth/discord/callback` | CSRF `state` (10 min, single use) | Exchanges the `code`, then stores encrypted access and refresh tokens |
 | `POST` | `/auth/discord/test` | Bearer header, `server_token` field, or the cookie | Sends a **Testing VoidHub RPC** presence immediately (no throttle) and returns Discord's answer |
 | `POST` | `/auth/discord/unlink` | Bearer header, `server_token` field, or the cookie | Clears the presence, revokes the tokens, deletes them |
-| `GET` | `/auth/discord/status` | Bearer header or the cookie | JSON health check (below) |
+| `GET` | `/auth/discord/status` | Bearer header or the cookie | JSON health check with live preview, settings, push count, and last error |
 
 ```bash
 curl -H "Authorization: Bearer $MCP_AUTH_TOKEN" https://YOUR-APP.up.railway.app/auth/discord/status
@@ -155,27 +155,30 @@ curl -H "Authorization: Bearer $MCP_AUTH_TOKEN" https://YOUR-APP.up.railway.app/
   "configured": true,
   "tokenStorage": true,
   "enabled": true,
+  "paused": false,
   "linked": true,
   "discordUserId": "123456789012345678",
   "tokenExpiresAt": "2026-12-04T12:00:00.000Z",
-  "presence": { "active": true, "pushInFlight": false, "pushScheduled": false, "details": "Making a script", "sessionStart": 1764240000000, "lastActivityAt": 1764240120000 }
+  "settings": { "paused": false, "stateText": "Connected via VoidHub MCP", "showGameIcon": true, "showGameButton": true, "showVoidHubButton": true, "platform": "desktop", "autoGamePresence": true },
+  "preview": { "title": "Cool Game", "details": "🛠️ Building a script", "state": "Connected via VoidHub MCP" },
+  "presence": { "active": true, "paused": false, "pushInFlight": false, "pushScheduled": false, "details": "🛠️ Building a script", "pushCount": 3, "lastError": null }
 }
 ```
 
 ## Tool → details
 
-The line under the game name follows what the AI is doing:
+The line under the game name follows what the AI is doing (and follows your pinned client when `pin-client` is active):
 
 | Stage | Shown on Discord | Triggered by |
 |------|------|------|
 | In game | Using VoidHub | A Roblox game is connected and nothing else is happening |
-| Exploring | 🔍 Exploring the game | `get-game-info`, `get-player-state`, `get-game-guis`, `search-instances`, `get-descendants-tree`, `find-game-systems`, `trace-game-activity`, `research-game`, screenshots |
-| Reading | 📜 Reading game scripts | `get-script-content`, `script-grep`, `semantic-search-scripts`, `get-ai-script-context` |
+| Exploring | 🔍 Exploring the game | `orient`, `get-game-info`, `get-player-state`, `get-game-guis`, `search-instances`, `get-descendants-tree`, `inspect-instance`, `watch-instance`, `find-game-systems`, `trace-game-activity`, `research-game`, screenshots |
+| Reading | 📜 Reading game scripts | `get-script-content`, `inspect-module`, `map-remotes`, `script-grep`, `semantic-search-scripts`, `get-ai-script-context` |
 | Spying | 📡 Spying on remotes | `remote-spy`, `decrypt-remote` |
-| Building | 🛠️ Building a script | `execute`, `execute-file` |
-| Testing | 🧪 Testing features | `get-data-by-code`, `get-console-output`, `click-button`, `type-text-box` |
+| Building | 🛠️ Building a script | `execute`, `execute-file`, `broadcast-execute` |
+| Testing | 🧪 Testing features | `get-data-by-code`, `measure-feature`, `check-script`, `fire-remote`, `interact-world`, `get-console-output`, `click-button`, `type-text-box` |
 | Fixing | 🐞 Fixing a bug | A building/testing tool returned an error |
-| Finished | ✅ Finished a script | Building/testing/fixing went quiet for 90 seconds (stays 15 minutes) |
+| Finished | ✅ Finished a script | `task-complete`, or building/testing/fixing went quiet for 90 seconds (stays 15 minutes) |
 | Anti-cheat | 🛡️ Checking anti-cheat | `scan-anticheat`, `anticheat-bypass` |
 | Hopping | 🌍 Hopping servers | `server-hop` |
 
@@ -183,7 +186,11 @@ Housekeeping tools (`list-clients`, `set-active-client`, `anti-afk`, …) don't 
 
 ### The AI's own status: `discord-status`
 
-The AI can set an exact line with the `discord-status` MCP tool, for example `phase=building, status="Building Pet Sim auto-farm"` shows **🛠️ Building Pet Sim auto-farm**, and `phase=finished, status="Finished auto-farm script"` shows **✅ Finished auto-farm script**. The server's MCP instructions tell the AI to call it at milestones (start building, testing, fixing, finished). A custom status wins over the automatic stages for 10 minutes or until replaced; `action=clear` goes back to automatic.
+The `discord-status` MCP tool supports:
+- `action="set"`: set a custom `status`, optional second-line `state`, optional `phase` emoji (`exploring`, `reading`, `spying`, `building`, `testing`, `fixing`, `anticheat`, `hopping`, `finished`), and `durationMinutes` (1–60, default 10).
+- `action="clear"`: return to automatic tool stages.
+- `action="status"`: inspect linked account, live/paused/idle state, active game, push count, and last Discord error.
+- `action="pause"` / `action="resume"`: hide or re-enable Discord presence without unlinking OAuth tokens.
 
 To change the automatic wording, edit `STAGE_TEXT` in [`src/discord/discordPresence.ts`](../src/discord/discordPresence.ts) and `STAGE_BY_TOOL` in [`src/discord/tool-hook.ts`](../src/discord/tool-hook.ts).
 

@@ -6,6 +6,8 @@ import { initMcpClient } from "./custom-ai/mcp-client.js";
 import { installServerLogCapture } from "./http/server-logs.js";
 import { registerLocalDecompilerLifetime } from "./decompiler/local-process-lifetime.js";
 import { startGamePresenceWatcher } from "./discord/tool-hook.js";
+import { clearUserPresence, getPresenceStatus } from "./discord/discordPresence.js";
+import { DEFAULT_DISCORD_USER_KEY } from "./discord/config.js";
 import { dataDirStatus } from "./shared/data-dir.js";
 installServerLogCapture();
 registerLocalDecompilerLifetime();
@@ -44,3 +46,23 @@ else {
 }
 void boot();
 startGamePresenceWatcher();
+
+let shuttingDownPresence = false;
+function shutdownPresenceAndExit(signal: string): void {
+    if (shuttingDownPresence)
+        return;
+    shuttingDownPresence = true;
+    const active = getPresenceStatus(DEFAULT_DISCORD_USER_KEY).active;
+    if (!active) {
+        process.exit(0);
+    }
+    Promise.race([
+        clearUserPresence(DEFAULT_DISCORD_USER_KEY),
+        new Promise((r) => setTimeout(r, 1500)),
+    ]).finally(() => {
+        console.error(`[Discord] Cleaned up presence on ${signal}.`);
+        process.exit(0);
+    });
+}
+process.once("SIGINT", () => shutdownPresenceAndExit("SIGINT"));
+process.once("SIGTERM", () => shutdownPresenceAndExit("SIGTERM"));
