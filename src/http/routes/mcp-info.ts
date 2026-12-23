@@ -1,12 +1,40 @@
 import type { IncomingMessage, ServerResponse } from "http";
 import { MCP_AUTH_TOKEN, SERVER_NAME, WS_PORT } from "../../config.js";
+import { getMcpToolCatalog, type ToolCatalogEntry } from "../../tools/catalog.js";
 
-export function GET(req: IncomingMessage, res: ServerResponse, url: URL): void {
+function escapeHtml(value: string): string {
+    return value
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
+
+function renderToolsByCategory(tools: ToolCatalogEntry[]): string {
+    const groups = new Map<string, ToolCatalogEntry[]>();
+    for (const tool of tools) {
+        const list = groups.get(tool.category) ?? [];
+        list.push(tool);
+        groups.set(tool.category, list);
+    }
+    const parts: string[] = [];
+    for (const [category, items] of groups.entries()) {
+        const chips = items
+            .map((t) => `<code class="tool-chip" title="${escapeHtml(t.description || t.title)}">${escapeHtml(t.name)}</code>`)
+            .join(" ");
+        parts.push(`<div class="tool-group"><h3>${escapeHtml(category)} (${items.length})</h3><div class="tool-chips">${chips}</div></div>`);
+    }
+    return parts.join("\n");
+}
+
+export async function GET(req: IncomingMessage, res: ServerResponse, _url: URL): Promise<void> {
     const host = req.headers.host || `localhost:${WS_PORT}`;
     const protocol = req.headers["x-forwarded-proto"] === "https" || (req.socket as any)?.encrypted ? "https" : "http";
     const baseUrl = `${protocol}://${host}`;
     const mcpUrl = `${baseUrl}/mcp`;
     const hasAuth = !!MCP_AUTH_TOKEN;
+    const tools = await getMcpToolCatalog();
+    const toolsHtml = renderToolsByCategory(tools);
 
     const html = `<!DOCTYPE html>
 <html lang="en">
@@ -29,6 +57,11 @@ pre { background: #0d0d18; border: 1px solid #2a2a4a; border-radius: 6px; paddin
 .warning { background: #2a1a1a; border-color: #4a2a2a; }
 .warning h2 { color: #ff6666; }
 .note { color: #888; font-size: 0.85em; margin-top: 8px; }
+.tool-group { margin-top: 12px; }
+.tool-group:first-of-type { margin-top: 4px; }
+.tool-group h3 { font-size: 0.82em; text-transform: uppercase; letter-spacing: 0.06em; color: #9c9cb8; margin-bottom: 6px; }
+.tool-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tool-chip { background: #0d0d18; border: 1px solid #2a2a4a; border-radius: 5px; padding: 2px 8px; font-size: 0.8em; color: #d8c8ff; }
 a { color: #9933ff; }
 </style>
 </head>
@@ -54,7 +87,7 @@ ${hasAuth ? `<p>Auth (header): <code>Authorization: Bearer &lt;your-token&gt;</c
         }
     }
 }, null, 2).replace(/</g, '&lt;').replace(/>/g, '&gt;')}</pre>
-<button class="copy-btn" onclick="copyText('config')">Copy Config</button>
+<button class="copy-btn" onclick="copyText('config', this)">Copy Config</button>
 <p class="note">This config works with Perplexity Computer, Claude Desktop (with HTTP support), Cursor, and any client supporting the MCP Streamable HTTP transport.</p>
 </div>
 
@@ -72,15 +105,15 @@ ${hasAuth ? `<p>Auth (header): <code>Authorization: Bearer &lt;your-token&gt;</c
 </div>
 
 <div class="section">
-<h2>Available Tools (${26})</h2>
-<p>orient, describe-screen, map-remotes, check-script, measure-feature, remember-game, recall-game, task-begin, task-step, task-report, task-status, task-complete, task-abort, set-active-client, pin-client, unpin-client, broadcast-execute, broadcast-get-data, list-clients, get-client-capabilities, execute, execute-file, get-script-content, get-data-by-code, get-console-output, search-instances, script-grep, semantic-search-scripts, get-game-info, get-descendants-tree, client-screenshot, get-player-state, get-game-guis, trace-game-activity, find-game-systems, scan-anticheat, anticheat-bypass, decrypt-remote, remote-spy, type-text-box, click-button, screenshot-window, list-roblox-windows</p>
+<h2>Available Tools (${tools.length})</h2>
+${toolsHtml}
 </div>
 
 <div class="section">
 <h2>Roblox Client Connection</h2>
 <p>To connect your Roblox client, load the mobile connector script:</p>
 <pre id="connector">loadstring(game:HttpGet("${baseUrl}/mobile-connector.luau"))()</pre>
-<button class="copy-btn" onclick="copyText('connector')">Copy</button>
+<button class="copy-btn" onclick="copyText('connector', this)">Copy</button>
 <p class="note">Works with Delta Mobile, Codex, and other executors supporting WebSocket or HTTP polling.</p>
 </div>
 
@@ -95,15 +128,15 @@ ${hasAuth ? `<p>Auth (header): <code>Authorization: Bearer &lt;your-token&gt;</c
 </div>
 </div>
 <script>
-function copyText(id) {
+function copyText(id, btn) {
     const el = document.getElementById(id);
     navigator.clipboard.writeText(el.textContent);
-    const btn = event.target;
+    if (!btn) return;
     const orig = btn.textContent;
     btn.textContent = 'Copied!';
     setTimeout(() => btn.textContent = orig, 1500);
 }
-function escapeHtml(s) { return s; }</script>
+</script>
 </body>
 </html>`;
 

@@ -9,15 +9,16 @@ import { completeProgressJob, createProgressJob, failProgressJob, updateProgress
 import { readJsonBody } from "../../body.js";
 import { formatToolText } from "../../../tools/factory.js";
 import { exportTextToPasteVoid } from "../../../shared/paste-void.js";
+import { callCatalogTool, getMcpToolMap } from "../../../tools/catalog.js";
 const DEFAULT_SCRIPT_MAX_LINES = 80;
 const HARD_SCRIPT_MAX_LINES = 2000;
 function jsonOk(res, data) {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify(data));
 }
-function jsonErr(res, error) {
+function jsonErr(res, error, extra) {
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ error }));
+    res.end(JSON.stringify({ error, ...(extra ?? {}) }));
 }
 function numberParam(value, fallback, min, max) {
     const parsed = Number(value);
@@ -70,17 +71,22 @@ function formatSemanticSearchResult(query, searchResults, chunkCount, embeddedCh
 export async function POST(req, res) {
     try {
         const body = await readJsonBody(req);
-        const { type, clientId, ...params } = body;
+        const { type, clientId, targetClientId, args, ...flatParams } = body;
         if (!type)
             return jsonErr(res, "Missing 'type' field.");
-        // When the caller gives no clientId, honour a held pin instead of the
-        // generic "last client" fallback so dashboard/relay calls stay on the pin.
-        const target = resolveTargetClient(clientId ?? getRoutingClientId());
-        if (!target)
-            return jsonErr(res, "No active client found.");
-        if (clientId)
+        const hasStructuredArgs = Boolean(args && typeof args === "object" && !Array.isArray(args));
+        const params = hasStructuredArgs
+            ? { ...args }
+            : { ...flatParams };
+        const requestedClientId = targetClientId ?? (hasStructuredArgs ? undefined : clientId);
+        // When the caller gives no explicit clientId, honour a held pin instead of
+        // the generic "last client" fallback so dashboard/relay calls stay on the pin.
+        const target = resolveTargetClient(requestedClientId ?? getRoutingClientId());
+        if (requestedClientId && target)
             setActiveClientId(target.clientId);
         if (type === "map-remotes") {
+            if (!target)
+                return jsonErr(res, "No active client found.");
             const index = getScriptSourceIndex({
                 clientId: target.clientId,
                 placeId: target.placeId,
@@ -97,6 +103,8 @@ export async function POST(req, res) {
             });
         }
         if (type === "script-grep") {
+            if (!target)
+                return jsonErr(res, "No active client found.");
             const query = params.query;
             if (!query)
                 return jsonErr(res, "Missing 'query' parameter.");
@@ -159,7 +167,9 @@ export async function POST(req, res) {
                 result: resultText(header + (body ? "\n\n" + body : ""), params, "Rerun script-grep with a narrower query, lower limit, or lower maxResults."),
             });
         }
-        if (type === "semantic-search") {
+        if (type === "semantic-search" || type === "semantic-search-scripts") {
+            if (!target)
+                return jsonErr(res, "No active client found.");
             const query = params.query;
             if (!query)
                 return jsonErr(res, "Missing 'query' parameter.");
@@ -203,6 +213,8 @@ export async function POST(req, res) {
             return jsonOk(res, { jobId: job.id, progressUrl: `/api/tool-progress?id=${job.id}` });
         }
         if (type === "get-script-content") {
+            if (!target)
+                return jsonErr(res, "No active client found.");
             const scriptPath = params.scriptPath;
             const scriptGetterSource = params.scriptGetterSource;
             const startLine = params.startLine;
@@ -253,94 +265,18 @@ export async function POST(req, res) {
                 result: resultText(response.output ?? "No output returned.", params, "Rerun get-script-content with startLine/endLine or a smaller maxLines value."),
             });
         }
-        const dispatchTypes = {
-            "get-data-by-code": "get-data-by-code",
-            "execute": "execute",
-            "search-instances": "search-instances",
-            "get-console-output": "get-console-output",
-            "get-descendants-tree": "get-descendants-tree",
-            "get-game-info": "get-game-info",
-            "remote-spy": "remote-spy",
-        };
-        const robloxType = dispatchTypes[type];
-        if (!robloxType)
+        const toolMap = await getMcpToolMap();
+        const catalogEntry = toolMap.get(type);
+        if (!catalogEntry)
             return jsonErr(res, `Unknown tool type: ${type}`);
-        const data = {};
-        if (type === "remote-spy") {
-            Object.assign(data, params);
+        const outcome = await callCatalogTool(type, params);
+        const imagePayload = outcome.images.length > 0 ? { images: outcome.images } : {};
+        if (outcome.isError) {
+            return jsonErr(res, outcome.text, imagePayload);
         }
-        if (type === "get-data-by-code") {
-            const code = params.code;
-            if (!code)
-                return jsonErr(res, "Missing 'code' parameter.");
-            const timeout = Math.min(Math.max(Number(params.timeout) || 15000, 1000), 120000);
-            data.source = `setthreadidentity(8);${code}`;
-            const callId = SendArbitraryDataToClient(robloxType, data, undefined, target.clientId);
-            if (!callId)
-                return jsonErr(res, "Failed to dispatch to client.");
-            if (callId === "INVALID_CLIENT")
-                return jsonErr(res, "Invalid client.");
-            const response = await GetResponseOfIdFromClient(callId, timeout);
-            if (response.error)
-                return jsonErr(res, response.error);
-            return jsonOk(res, {
-                result: resultText(response.output ?? "No output returned.", params, "Rerun get-data-by-code with code that returns fewer fields or pass a smaller maxOutputChars."),
-            });
-        }
-        if (type === "execute") {
-            const code = params.code;
-            if (!code)
-                return jsonErr(res, "Missing 'code' parameter.");
-            data.source = `setthreadidentity(8);${code}`;
-            const callId = SendArbitraryDataToClient(robloxType, data, undefined, target.clientId);
-            if (!callId)
-                return jsonErr(res, "Failed to dispatch to client.");
-            if (callId === "INVALID_CLIENT")
-                return jsonErr(res, "Invalid client.");
-            return jsonOk(res, { result: "Code dispatched to client." });
-        }
-        if (type === "search-instances") {
-            const selector = params.selector;
-            if (!selector)
-                return jsonErr(res, "Missing 'selector' parameter.");
-            data.selector = selector;
-            data.root = params.root || "game";
-            data.limit = numberParam(params.limit, 20, 1, 100);
-        }
-        else if (type === "get-console-output") {
-            data.limit = numberParam(params.limit, 10, 1, 200);
-            if (typeof params.logsOrder === "string")
-                data.logsOrder = params.logsOrder;
-            if (typeof params.filter === "string")
-                data.filter = params.filter;
-            if (typeof params.summaryOnly === "boolean")
-                data.summaryOnly = params.summaryOnly;
-        }
-        else if (type === "get-descendants-tree") {
-            const root = params.root;
-            if (!root)
-                return jsonErr(res, "Missing 'root' parameter.");
-            data.root = root;
-            data.maxDepth = numberParam(params.maxDepth, 2, 0, 5);
-            data.maxChildren = numberParam(params.maxChildren, 20, 1, 30);
-            if (params.classFilter)
-                data.classFilter = params.classFilter;
-            if (typeof params.summaryOnly === "boolean")
-                data.summaryOnly = params.summaryOnly;
-        }
-        else if (type === "get-game-info") {
-            data.includeDescription = params.includeDescription === true;
-        }
-        const callId = SendArbitraryDataToClient(robloxType, data, undefined, target.clientId);
-        if (!callId)
-            return jsonErr(res, "Failed to dispatch to client.");
-        if (callId === "INVALID_CLIENT")
-            return jsonErr(res, "Invalid client.");
-        const response = await GetResponseOfIdFromClient(callId, 15000);
-        if (response.error)
-            return jsonErr(res, response.error);
         return jsonOk(res, {
-            result: resultText(response.output ?? "No output returned.", params, "Rerun with narrower filters, lower limits, or summaryOnly=true where supported."),
+            result: outcome.text,
+            ...imagePayload,
         });
     }
     catch (err) {

@@ -577,40 +577,128 @@ body[data-has-background-media="true"] .sidebar {
 }
 
 .tools-sidebar {
-    width: 280px;
+    width: 300px;
     border-left: 1px solid var(--border);
     display: flex;
     flex-direction: column;
     background: var(--bg);
+    flex-shrink: 0;
 }
 
 .tools-sidebar-header {
-    padding: 14px 16px;
+    padding: 12px 16px;
     font-size: 11px;
     text-transform: uppercase;
     letter-spacing: 0.08em;
     color: var(--text-tertiary);
     border-bottom: 1px solid var(--border);
     font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.tools-count-badge {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 99px;
+    background: var(--surface-raised, var(--surface));
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+}
+
+.tools-search-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-tertiary);
+}
+
+.tools-search-input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 12.5px;
+    outline: none;
 }
 
 .tools-list {
     flex: 1;
     overflow-y: auto;
-    padding: 10px;
+    padding: 8px 10px 14px;
+}
+
+.tools-category-header {
+    padding: 10px 10px 4px;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: var(--text-tertiary);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.tools-category-header:first-child {
+    padding-top: 4px;
 }
 
 .tools-list-item {
     display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 14px;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
     border-radius: 8px;
-    font-size: 13px;
+    font-size: 12.5px;
     cursor: pointer;
     color: var(--text-secondary);
-    transition: all 0.2s;
+    transition: all 0.15s;
     margin-bottom: 2px;
+}
+
+.tools-list-item-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.tools-list-item-title {
+    font-weight: 500;
+    color: inherit;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tools-list-item-id {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--text-tertiary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tools-list-item-tag {
+    flex-shrink: 0;
+    font-size: 9.5px;
+    font-family: var(--mono);
+    padding: 2px 6px;
+    border-radius: 99px;
+    border: 1px solid var(--border);
+    color: var(--text-tertiary);
+    margin-top: 1px;
 }
 
 .tools-list-item:hover {
@@ -619,24 +707,28 @@ body[data-has-background-media="true"] .sidebar {
 }
 
 .tools-list-item.active {
-    background: var(--surface-active);
+    background: var(--surface-active, var(--blue-dim));
     color: var(--blue);
 }
 
-.tools-list-item svg {
-    opacity: 0.6;
+.tools-list-item.active .tools-list-item-id {
+    color: var(--blue);
+    opacity: 0.85;
 }
 
-.tools-list-item.active svg {
-    opacity: 1;
-    color: var(--blue);
+.tools-list-empty {
+    padding: 20px 12px;
+    text-align: center;
+    font-size: 12.5px;
+    color: var(--text-tertiary);
 }
 
 .tool-exec-header {
-    padding: 20px 32px;
+    padding: 18px 28px;
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
+    gap: 16px;
     border-bottom: 1px solid var(--border);
     background: var(--bg);
 }
@@ -644,23 +736,67 @@ body[data-has-background-media="true"] .sidebar {
 .tool-exec-info {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 6px;
     min-width: 0;
+    flex: 1;
+}
+
+.tool-exec-title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
 }
 
 .tool-exec-info h3 {
-    font-size: 18px;
+    font-size: 17px;
     font-weight: 600;
     margin: 0;
 }
 
+.tool-exec-id {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+}
+
+.tool-exec-id:empty, .tool-scope-badge:empty {
+    display: none;
+}
+
+.tool-scope-badge {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 99px;
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    background: var(--surface);
+}
+
+.tool-scope-badge--server {
+    color: var(--green);
+    border-color: rgba(34, 197, 94, 0.3);
+    background: rgba(34, 197, 94, 0.08);
+}
+
+.tool-scope-badge--client {
+    color: var(--blue);
+    border-color: rgba(59, 130, 246, 0.3);
+    background: rgba(59, 130, 246, 0.08);
+}
+
 .tool-exec-desc {
-    font-size: 13px;
+    font-size: 12.5px;
     color: var(--text-tertiary);
     margin: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    line-height: 1.5;
+    max-height: 76px;
+    overflow-y: auto;
 }
 
 .tool-exec-body {
@@ -683,7 +819,7 @@ body[data-has-background-media="true"] .sidebar {
 
 .tool-params-table th {
     text-align: left;
-    padding: 10px 32px;
+    padding: 10px 28px;
     font-size: 10px;
     color: var(--text-tertiary);
     text-transform: uppercase;
@@ -695,11 +831,12 @@ body[data-has-background-media="true"] .sidebar {
 .tool-params-table td {
     padding: 0;
     border-bottom: 1px solid var(--border);
+    vertical-align: top;
 }
 
 .tool-params-table input, .tool-params-table select, .tool-params-table textarea {
     width: 100%;
-    padding: 12px 32px;
+    padding: 12px 24px;
     background: transparent;
     border: none;
     color: var(--text);
@@ -708,12 +845,57 @@ body[data-has-background-media="true"] .sidebar {
     outline: none;
 }
 
+.tool-params-table select option {
+    background: var(--surface);
+    color: var(--text);
+}
+
+.tool-params-table textarea {
+    resize: vertical;
+    min-height: 72px;
+    line-height: 1.45;
+}
+
 .tool-params-table td:first-child {
     font-family: var(--mono);
     font-size: 12px;
     color: var(--text-secondary);
-    padding: 12px 32px;
+    padding: 12px 24px 12px 28px;
     border-right: 1px solid var(--border);
+}
+
+.tool-param-key-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.tool-param-name {
+    font-weight: 600;
+    color: var(--text);
+}
+
+.tool-param-req {
+    color: var(--red, #ef4444);
+    font-weight: 700;
+}
+
+.tool-param-type {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text-tertiary);
+}
+
+.tool-param-desc {
+    margin-top: 4px;
+    font-family: var(--sans);
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: var(--text-tertiary);
 }
 
 .tool-params-table tr:hover {
@@ -724,7 +906,7 @@ body[data-has-background-media="true"] .sidebar {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 10px 28px;
+    padding: 10px 24px;
     border-radius: 6px;
     background: var(--blue);
     color: var(--contrast-text);
@@ -734,6 +916,7 @@ body[data-has-background-media="true"] .sidebar {
     font-weight: 600;
     cursor: pointer;
     transition: all 0.2s;
+    flex-shrink: 0;
 }
 
 .tool-run-btn:hover {
@@ -756,12 +939,12 @@ body[data-has-background-media="true"] .sidebar {
     flex: 1;
     display: flex;
     flex-direction: column;
-    min-height: 300px;
+    min-height: 240px;
     background: var(--surface);
 }
 
 .tool-response-header {
-    padding: 0 32px;
+    padding: 0 28px;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -786,6 +969,22 @@ body[data-has-background-media="true"] .sidebar {
     color: var(--text-tertiary);
 }
 
+.tool-copy-btn {
+    padding: 3px 9px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-family: var(--sans);
+    cursor: pointer;
+}
+
+.tool-copy-btn:hover {
+    color: var(--text);
+    border-color: var(--border-light);
+}
+
 .tool-res-badge:empty, .tool-res-badge:empty + .tool-res-dot {
     display: none;
 }
@@ -798,6 +997,7 @@ body[data-has-background-media="true"] .sidebar {
     font-family: var(--mono);
     min-width: 40px;
     text-align: right;
+    color: var(--text-tertiary);
 }
 
 .tool-res-badge {
@@ -805,14 +1005,25 @@ body[data-has-background-media="true"] .sidebar {
     font-weight: 600;
 }
 
-.tool-res-time {
-    color: var(--text-tertiary);
-}
-
 .tool-response-body-wrap {
     flex: 1;
     overflow: auto;
     background: var(--code-bg);
+}
+
+.tool-response-images {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 16px 20px 0;
+}
+
+.tool-response-images img {
+    max-width: 100%;
+    max-height: 420px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: #000;
 }
 
 .tool-response-body {
@@ -822,11 +1033,42 @@ body[data-has-background-media="true"] .sidebar {
     font-size: 13px;
     color: var(--text);
     white-space: pre-wrap;
+    word-break: break-word;
     line-height: 1.6;
 }
 
 .tool-res-badge--success { color: var(--green); }
 .tool-res-badge--error { color: var(--red); }
+
+@media (max-width: 900px) {
+    .tools-layout {
+        flex-direction: column-reverse;
+        height: auto;
+        min-height: calc(100vh - 96px);
+        border-left: none;
+    }
+    .tools-sidebar {
+        width: 100%;
+        border-left: none;
+        border-bottom: 1px solid var(--border);
+        max-height: 260px;
+    }
+    .tool-exec-header {
+        padding: 14px 16px;
+        flex-wrap: wrap;
+    }
+    .tool-params-table th,
+    .tool-params-table td:first-child,
+    .tool-params-table input,
+    .tool-params-table select,
+    .tool-params-table textarea {
+        padding-left: 14px;
+        padding-right: 14px;
+    }
+    .tool-response-header {
+        padding: 0 16px;
+    }
+}
 
 @keyframes spin {
     from { transform: rotate(0deg); }

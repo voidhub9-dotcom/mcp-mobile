@@ -373,10 +373,10 @@ function showView(name) {
     else if (name === 'server-logs') { targetView = viewServerLogs; viewServerLogs.style.display = 'block'; fetchServerLogs(); }
     else if (name === 'settings') { targetView = viewSettings; viewSettings.style.display = 'block'; loadSettings(); }
     else if (name === 'overview') { targetView = viewOverview; viewOverview.style.display = 'block'; }
-    else if (name === 'tools') { 
+    else if (name === 'tools') {
         targetView = viewTools;
-        viewTools.style.display = 'block'; 
-        if (!activeTool) selectTool('script-grep');
+        viewTools.style.display = 'block';
+        void ensureToolsCatalogLoaded();
     }
     else if (name === 'task') { targetView = viewTask; viewTask.style.display = 'block'; startTaskPolling(); }
     else if (name === 'scripts') { 
@@ -743,145 +743,373 @@ function renderOverviewClients() {
     });
 }
 
-const toolDefs = {
-    'script-grep': {
-        name: 'Script Grep',
-        desc: 'Search across all decompiled scripts using regex or literal patterns',
-        fields: [
-            { key: 'query', label: 'Search Pattern', type: 'text', placeholder: 'e.g. RemoteEvent or \\bfunction\\b' },
-            { key: 'literal', label: 'Literal Match', type: 'select', options: [['false','Regex'],['true','Literal']], default: 'false' },
-            { key: 'caseSensitive', label: 'Case Sensitive', type: 'select', options: [['true','Yes'],['false','No']], default: 'true' },
-            { key: 'limit', label: 'Max Scripts', type: 'text', placeholder: '50', default: '50' },
-        ],
-        buildPayload(vals) {
-            return { type: 'script-grep', query: vals.query, literal: vals.literal === 'true', caseSensitive: vals.caseSensitive === 'true', limit: parseInt(vals.limit) || 50 };
-        }
-    },
-    'semantic-search': {
-        name: 'Semantic Search',
-        desc: 'Natural language search across script sources using embeddings',
-        fields: [
-            { key: 'query', label: 'Natural Language Query', type: 'text', placeholder: 'e.g. inventory management logic' },
-            { key: 'limit', label: 'Max Results', type: 'text', placeholder: '10', default: '10' },
-        ],
-        buildPayload(vals) {
-            return { type: 'semantic-search', query: vals.query, limit: parseInt(vals.limit) || 10 };
-        }
-    },
-    'get-data-by-code': {
-        name: 'Get Data by Code',
-        desc: 'Execute Luau code and retrieve the returned values',
-        fields: [
-            { key: 'code', label: 'Luau Code (must return a value)', type: 'textarea', placeholder: 'return game.PlaceId' },
-            { key: 'timeout', label: 'Timeout (ms)', type: 'text', placeholder: '15000', default: '15000' },
-        ],
-        buildPayload(vals) {
-            return { type: 'get-data-by-code', code: vals.code, timeout: parseInt(vals.timeout) || 15000 };
-        }
-    },
-    'execute': {
-        name: 'Execute Code',
-        desc: 'Run Luau code in the Roblox client (fire-and-forget)',
-        fields: [
-            { key: 'code', label: 'Luau Code', type: 'textarea', placeholder: 'print("Hello from dashboard!")' },
-        ],
-        buildPayload(vals) { return { type: 'execute', code: vals.code }; }
-    },
-    'search-instances': {
-        name: 'Search Instances',
-        desc: 'Query game instances with QueryDescendants selectors',
-        fields: [
-            { key: 'selector', label: 'QueryDescendants Selector', type: 'text', placeholder: 'e.g. Part, Model > Humanoid, .Tagged' },
-            { key: 'root', label: 'Root', type: 'text', placeholder: 'game', default: 'game' },
-            { key: 'limit', label: 'Max Results', type: 'text', placeholder: '50', default: '50' },
-        ],
-        buildPayload(vals) {
-            return { type: 'search-instances', selector: vals.selector, root: vals.root || 'game', limit: parseInt(vals.limit) || 50 };
-        }
-    },
-    'get-console-output': {
-        name: 'Console Output',
-        desc: 'Retrieve the client\'s console/output log',
-        fields: [
-            { key: 'limit', label: 'Max Lines', type: 'text', placeholder: '50', default: '50' },
-            { key: 'filter', label: 'Filter (optional)', type: 'text', placeholder: 'Only include lines containing this text' },
-        ],
-        buildPayload(vals) {
-            const payload = { type: 'get-console-output', limit: parseInt(vals.limit) || 50 };
-            if (vals.filter) payload.filter = vals.filter;
-            return payload;
-        }
-    },
-    'get-descendants-tree': {
-        name: 'Descendants Tree',
-        desc: 'Explore the game instance hierarchy tree',
-        fields: [
-            { key: 'root', label: 'Root Instance', type: 'text', placeholder: 'game.Workspace' },
-            { key: 'maxDepth', label: 'Max Depth', type: 'text', placeholder: '3', default: '3' },
-            { key: 'classFilter', label: 'Class Filter (optional)', type: 'text', placeholder: 'e.g. BasePart' },
-        ],
-        buildPayload(vals) {
-            const p = { type: 'get-descendants-tree', root: vals.root, maxDepth: parseInt(vals.maxDepth) || 3 };
-            if (vals.classFilter) p.classFilter = vals.classFilter;
-            return p;
-        }
-    },
-    'get-game-info': {
-        name: 'Game Info',
-        desc: 'Get PlaceId, GameId, version, and other metadata',
-        fields: [],
-        buildPayload() { return { type: 'get-game-info' }; }
-    },
-};
-
+let toolsCatalog = [];
+let toolsByName = new Map();
+let toolsCatalogLoaded = false;
+let toolsCatalogPromise = null;
 let activeTool = null;
 
+const MULTILINE_PARAM_KEYS = new Set([
+    'code', 'source', 'enableCode', 'disableCode', 'probe',
+    'scriptGetterSource', 'command', 'body', 'notes', 'summary', 'goal', 'action', 'observation', 'evidence',
+]);
+
+function unwrapSchema(schema) {
+    if (!schema || typeof schema !== 'object') return {};
+    if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
+        const nonNull = schema.anyOf.find(s => s && s.type !== 'null');
+        if (nonNull) return { ...schema, ...unwrapSchema(nonNull) };
+    }
+    if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
+        const nonNull = schema.oneOf.find(s => s && s.type !== 'null');
+        if (nonNull) return { ...schema, ...unwrapSchema(nonNull) };
+    }
+    if (Array.isArray(schema.type)) {
+        const nonNullType = schema.type.find(t => t !== 'null') || schema.type[0];
+        return { ...schema, type: nonNullType };
+    }
+    return schema;
+}
+
+function schemaFieldsForTool(tool) {
+    const schema = tool?.inputSchema || {};
+    const properties = schema.properties && typeof schema.properties === 'object' ? schema.properties : {};
+    const requiredSet = new Set(Array.isArray(schema.required) ? schema.required : []);
+    const entries = Object.entries(properties).map(([key, rawProp], index) => {
+        const prop = unwrapSchema(rawProp);
+        const type = Array.isArray(prop.enum) && prop.enum.length > 0
+            ? 'enum'
+            : (prop.type || 'string');
+        return {
+            key,
+            index,
+            required: requiredSet.has(key),
+            type,
+            enumValues: Array.isArray(prop.enum) ? prop.enum : null,
+            itemsType: prop.items ? unwrapSchema(prop.items).type : null,
+            description: typeof prop.description === 'string' ? prop.description : '',
+            defaultValue: prop.default,
+            minimum: typeof prop.minimum === 'number' ? prop.minimum : undefined,
+            maximum: typeof prop.maximum === 'number' ? prop.maximum : undefined,
+        };
+    });
+    entries.sort((a, b) => {
+        if (a.required !== b.required) return a.required ? -1 : 1;
+        return a.index - b.index;
+    });
+    return entries;
+}
+
+function isToolVisible(tool) {
+    if (semanticSearchEnabled === false && tool.name === 'semantic-search-scripts') {
+        return false;
+    }
+    return true;
+}
+
+function renderToolsSidebar() {
+    const listEl = $('toolsList');
+    const countEl = $('toolsCountBadge');
+    const searchEl = $('toolsSearchInput');
+    if (!listEl) return;
+
+    const query = (searchEl?.value || '').trim().toLowerCase();
+    const available = toolsCatalog.filter(isToolVisible);
+    const filtered = query
+        ? available.filter(t =>
+            t.name.toLowerCase().includes(query) ||
+            t.title.toLowerCase().includes(query) ||
+            t.category.toLowerCase().includes(query) ||
+            (t.description || '').toLowerCase().includes(query)
+        )
+        : available;
+
+    if (countEl) {
+        countEl.textContent = query ? `${filtered.length}/${available.length}` : String(available.length);
+    }
+
+    if (filtered.length === 0) {
+        listEl.innerHTML = `<div class="tools-list-empty">${toolsCatalogLoaded ? 'No tools match your filter.' : 'Loading tools…'}</div>`;
+        return;
+    }
+
+    const groups = new Map();
+    for (const tool of filtered) {
+        if (!groups.has(tool.category)) groups.set(tool.category, []);
+        groups.get(tool.category).push(tool);
+    }
+
+    let html = '';
+    for (const [category, items] of groups.entries()) {
+        html += `<div class="tools-category-header"><span>${escapeHtml(category)}</span><span>${items.length}</span></div>`;
+        for (const tool of items) {
+            const isActive = tool.name === activeTool;
+            const scopeTag = tool.requiresClient ? '' : '<span class="tools-list-item-tag">server</span>';
+            html += `<div class="tools-list-item${isActive ? ' active' : ''}" data-tool="${escapeHtml(tool.name)}" title="${escapeHtml(tool.description || tool.title)}">` +
+                `<div class="tools-list-item-main">` +
+                    `<span class="tools-list-item-title">${escapeHtml(tool.title)}</span>` +
+                    `<span class="tools-list-item-id">${escapeHtml(tool.name)}</span>` +
+                `</div>` +
+                scopeTag +
+            `</div>`;
+        }
+    }
+    listEl.innerHTML = html;
+
+    listEl.querySelectorAll('.tools-list-item').forEach(item => {
+        item.addEventListener('click', () => selectTool(item.dataset.tool));
+    });
+}
+
+async function ensureToolsCatalogLoaded() {
+    if (toolsCatalogLoaded && toolsCatalog.length > 0) {
+        renderToolsSidebar();
+        if (!activeTool || !toolsByName.has(activeTool)) {
+            const first = toolsCatalog.find(t => t.name === 'orient' && isToolVisible(t)) || toolsCatalog.find(isToolVisible);
+            if (first) selectTool(first.name);
+        }
+        return toolsCatalog;
+    }
+    if (!toolsCatalogPromise) {
+        toolsCatalogPromise = (async () => {
+            const res = await dashboardApiFetch('/api/tools');
+            const data = await res.json();
+            if (!res.ok || !Array.isArray(data.tools)) {
+                throw new Error(data.error || 'Failed to load MCP tool catalog');
+            }
+            toolsCatalog = data.tools;
+            toolsByName = new Map(toolsCatalog.map(t => [t.name, t]));
+            toolsCatalogLoaded = true;
+            renderToolsSidebar();
+            const preferred = toolsByName.get('orient') || toolsByName.get('script-grep') || toolsCatalog[0];
+            if (preferred && (!activeTool || !toolsByName.has(activeTool))) {
+                selectTool(preferred.name);
+            }
+            return toolsCatalog;
+        })().catch(err => {
+            toolsCatalogPromise = null;
+            const listEl = $('toolsList');
+            if (listEl) {
+                listEl.innerHTML = `<div class="tools-list-empty">Failed to load tools: ${escapeHtml(err.message || String(err))}</div>`;
+            }
+            return [];
+        });
+    }
+    return toolsCatalogPromise;
+}
+
+function clearToolOutputImages() {
+    const imgWrap = $('toolOutputImages');
+    if (imgWrap) {
+        imgWrap.innerHTML = '';
+        imgWrap.hidden = true;
+    }
+}
+
+function renderToolOutputImages(images) {
+    const imgWrap = $('toolOutputImages');
+    if (!imgWrap) return;
+    if (!Array.isArray(images) || images.length === 0) {
+        clearToolOutputImages();
+        return;
+    }
+    imgWrap.innerHTML = '';
+    for (const img of images) {
+        if (!img || typeof img.data !== 'string') continue;
+        const el = document.createElement('img');
+        el.alt = 'Tool output image';
+        el.src = `data:${img.mimeType || 'image/png'};base64,${img.data}`;
+        imgWrap.appendChild(el);
+    }
+    imgWrap.hidden = imgWrap.children.length === 0;
+}
+
+function updateActiveToolScopeBadge() {
+    const badge = $('toolScopeBadge');
+    if (!badge || !activeTool) return;
+    const tool = toolsByName.get(activeTool);
+    if (!tool) {
+        badge.textContent = '';
+        badge.className = 'tool-scope-badge';
+        return;
+    }
+    if (!tool.requiresClient) {
+        badge.textContent = 'Server / Offline';
+        badge.className = 'tool-scope-badge tool-scope-badge--server';
+    } else if (selectedClientId) {
+        badge.textContent = 'Active Client';
+        badge.className = 'tool-scope-badge tool-scope-badge--client';
+    } else {
+        badge.textContent = 'Requires Client';
+        badge.className = 'tool-scope-badge';
+    }
+}
+
 function selectTool(toolKey) {
-    if (toolKey === 'semantic-search' && semanticSearchEnabled === false) {
+    const resolvedKey = toolKey === 'semantic-search' ? 'semantic-search-scripts' : toolKey;
+    if (resolvedKey === 'semantic-search-scripts' && semanticSearchEnabled === false) {
         showToast('Semantic search is disabled', 'error');
         return;
     }
 
-    const def = toolDefs[toolKey];
-    if (!def) return;
+    const tool = toolsByName.get(resolvedKey);
+    if (!tool) return;
 
-    activeTool = toolKey;
+    activeTool = tool.name;
 
     document.querySelectorAll('.tools-list-item').forEach(item => {
-        item.classList.toggle('active', item.dataset.tool === toolKey);
+        item.classList.toggle('active', item.dataset.tool === tool.name);
     });
 
-    $('toolExecName').textContent = def.name;
-    $('toolExecDesc').textContent = def.desc;
+    $('toolExecName').textContent = tool.title;
+    const idEl = $('toolExecId');
+    if (idEl) idEl.textContent = tool.name;
+    updateActiveToolScopeBadge();
+    $('toolExecDesc').textContent = tool.description || 'No description provided.';
 
     $('toolOutputBody').textContent = 'Click Send to execute the tool';
+    clearToolOutputImages();
     $('toolResponseStatus').textContent = '';
+    $('toolResponseStatus').className = 'tool-res-badge';
     $('toolResponseTime').textContent = '';
 
     toolRunBtn.disabled = false;
     toolRunBtn.innerHTML = '<span>Send</span> <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>';
 
-    if (def.fields.length === 0) {
-        $('toolParamsBody').innerHTML = '<tr><td colspan="2" style="color:var(--text-tertiary);font-size:13px;padding:20px 32px;">No parameters required. Click Send to execute.</td></tr>';
+    const fields = schemaFieldsForTool(tool);
+    if (fields.length === 0) {
+        $('toolParamsBody').innerHTML = '<tr><td colspan="2" style="color:var(--text-tertiary);font-size:13px;padding:20px 28px;">No parameters required. Click Send to execute.</td></tr>';
     } else {
-        $('toolParamsBody').innerHTML = def.fields.map(f => {
-            let input;
-            if (f.type === 'textarea') {
-                input = `<textarea id="tf_${f.key}" placeholder="${f.placeholder || ''}">${f.default || ''}</textarea>`;
-            } else if (f.type === 'select') {
-                const opts = f.options.map(([v, l]) => `<option value="${v}"${v === f.default ? ' selected' : ''}>${l}</option>`).join('');
-                input = `<select id="tf_${f.key}">${opts}</select>`;
+        $('toolParamsBody').innerHTML = fields.map(f => {
+            let input = '';
+            const fieldId = `tf_${escapeHtml(f.key)}`;
+            const hasDefault = f.defaultValue !== undefined && f.defaultValue !== null;
+            if (f.type === 'enum' && f.enumValues) {
+                const defaultStr = hasDefault ? String(f.defaultValue) : '';
+                const options = [];
+                if (!f.required && !hasDefault) {
+                    options.push('<option value="">(default)</option>');
+                }
+                for (const opt of f.enumValues) {
+                    const strVal = String(opt);
+                    const selected = hasDefault && strVal === defaultStr ? ' selected' : '';
+                    options.push(`<option value="${escapeHtml(strVal)}"${selected}>${escapeHtml(strVal)}</option>`);
+                }
+                input = `<select id="${fieldId}">${options.join('')}</select>`;
+            } else if (f.type === 'boolean') {
+                const defaultStr = typeof f.defaultValue === 'boolean' ? String(f.defaultValue) : '';
+                input = `<select id="${fieldId}">` +
+                    `<option value=""${defaultStr === '' ? ' selected' : ''}>(default${hasDefault ? ': ' + defaultStr : ''})</option>` +
+                    `<option value="true"${defaultStr === 'true' ? ' selected' : ''}>true</option>` +
+                    `<option value="false"${defaultStr === 'false' ? ' selected' : ''}>false</option>` +
+                `</select>`;
+            } else if (f.type === 'number' || f.type === 'integer') {
+                const step = f.type === 'integer' ? '1' : 'any';
+                const minAttr = f.minimum !== undefined ? ` min="${f.minimum}"` : '';
+                const maxAttr = f.maximum !== undefined ? ` max="${f.maximum}"` : '';
+                const placeholder = hasDefault ? `Default: ${f.defaultValue}` : (f.required ? 'Required number' : 'Optional number');
+                input = `<input type="number" id="${fieldId}" step="${step}"${minAttr}${maxAttr} placeholder="${escapeHtml(placeholder)}">`;
+            } else if (f.type === 'array' || f.type === 'object') {
+                const placeholder = f.type === 'array'
+                    ? (f.itemsType === 'string' ? 'JSON array or one item per line (e.g. ["a", "b"])' : 'JSON array (e.g. [...])')
+                    : 'JSON object (e.g. {"key": "value"})';
+                input = `<textarea id="${fieldId}" rows="3" placeholder="${escapeHtml(placeholder)}"></textarea>`;
+            } else if (MULTILINE_PARAM_KEYS.has(f.key)) {
+                const placeholder = hasDefault ? `Default: ${f.defaultValue}` : (f.required ? `Enter ${f.key}…` : `Optional ${f.key}…`);
+                input = `<textarea id="${fieldId}" rows="4" placeholder="${escapeHtml(placeholder)}"></textarea>`;
             } else {
-                input = `<input type="text" id="tf_${f.key}" placeholder="${f.placeholder || ''}" value="${f.default || ''}">`;
+                const placeholder = hasDefault ? `Default: ${f.defaultValue}` : (f.required ? `Enter ${f.key}…` : `Optional ${f.key}…`);
+                input = `<input type="text" id="${fieldId}" placeholder="${escapeHtml(placeholder)}">`;
             }
-            return `<tr><td>${f.label}</td><td>${input}</td></tr>`;
+
+            const reqMark = f.required ? '<span class="tool-param-req" title="Required">*</span>' : '';
+            const descHtml = f.description
+                ? `<div class="tool-param-desc">${escapeHtml(f.description)}</div>`
+                : '';
+
+            return `<tr>` +
+                `<td>` +
+                    `<div class="tool-param-key-row">` +
+                        `<span class="tool-param-name">${escapeHtml(f.key)}</span>` +
+                        reqMark +
+                        `<span class="tool-param-type">${escapeHtml(f.type)}</span>` +
+                    `</div>` +
+                    descHtml +
+                `</td>` +
+                `<td>${input}</td>` +
+            `</tr>`;
         }).join('');
     }
 }
 
-document.querySelectorAll('.tools-list-item').forEach(item => {
-    item.addEventListener('click', () => selectTool(item.dataset.tool));
-});
+const toolsSearchInput = $('toolsSearchInput');
+if (toolsSearchInput) {
+    toolsSearchInput.addEventListener('input', () => renderToolsSidebar());
+}
+
+const toolCopyOutputBtn = $('toolCopyOutputBtn');
+if (toolCopyOutputBtn) {
+    toolCopyOutputBtn.addEventListener('click', () => {
+        const text = $('toolOutputBody')?.textContent || '';
+        if (!text) return;
+        copyText(text, 'Tool output');
+    });
+}
+
+function collectToolArgs(tool) {
+    const fields = schemaFieldsForTool(tool);
+    const args = {};
+    for (const f of fields) {
+        const el = document.getElementById('tf_' + f.key);
+        if (!el) continue;
+        const raw = el.value;
+        const trimmed = raw.trim();
+
+        if (trimmed === '') {
+            if (f.required && f.defaultValue === undefined) {
+                throw new Error(`Missing required parameter: ${f.key}`);
+            }
+            continue;
+        }
+
+        if (f.type === 'boolean') {
+            args[f.key] = trimmed === 'true';
+        } else if (f.type === 'number' || f.type === 'integer') {
+            const num = Number(trimmed);
+            if (!Number.isFinite(num)) {
+                throw new Error(`Parameter "${f.key}" must be a valid number.`);
+            }
+            args[f.key] = f.type === 'integer' ? Math.trunc(num) : num;
+        } else if (f.type === 'array') {
+            if (trimmed.startsWith('[')) {
+                let parsed;
+                try { parsed = JSON.parse(trimmed); } catch {
+                    throw new Error(`Parameter "${f.key}" must be a valid JSON array.`);
+                }
+                if (!Array.isArray(parsed)) {
+                    throw new Error(`Parameter "${f.key}" must be a JSON array.`);
+                }
+                args[f.key] = parsed;
+            } else if (f.itemsType === 'string') {
+                args[f.key] = raw.split(/\r?\n|,/).map(s => s.trim()).filter(Boolean);
+            } else {
+                throw new Error(`Parameter "${f.key}" must be a JSON array (e.g. [...]).`);
+            }
+        } else if (f.type === 'object') {
+            let parsed;
+            try { parsed = JSON.parse(trimmed); } catch {
+                throw new Error(`Parameter "${f.key}" must be a valid JSON object.`);
+            }
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                throw new Error(`Parameter "${f.key}" must be a JSON object.`);
+            }
+            args[f.key] = parsed;
+        } else {
+            args[f.key] = raw;
+        }
+    }
+    return args;
+}
 
 function formatProgress(job) {
     const total = Number(job.total) || 0;
@@ -895,9 +1123,10 @@ function sleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-async function pollToolProgress(jobId, def) {
+async function pollToolProgress(jobId) {
     const startTime = performance.now();
     $('toolOutputBody').textContent = 'Initializing…';
+    clearToolOutputImages();
     $('toolResponseStatus').textContent = 'Pending';
     $('toolResponseStatus').className = 'tool-res-badge';
     $('toolResponseTime').textContent = '';
@@ -905,7 +1134,7 @@ async function pollToolProgress(jobId, def) {
     while (true) {
         const res = await dashboardApiFetch('/api/tool-progress?id=' + encodeURIComponent(jobId));
         const job = await res.json();
-        
+
         if (!res.ok || (job.error && !job.status)) {
             throw new Error(job.error || 'Progress lookup failed');
         }
@@ -914,14 +1143,14 @@ async function pollToolProgress(jobId, def) {
             const duration = Math.round(performance.now() - startTime);
             $('toolOutputBody').textContent = typeof job.result === 'string' ? job.result : JSON.stringify(job.result, null, 2);
             $('toolResponseStatus').textContent = '200 OK';
-            $('toolResponseStatus').classList.add('tool-res-badge--success');
+            $('toolResponseStatus').className = 'tool-res-badge tool-res-badge--success';
             $('toolResponseTime').textContent = duration + ' ms';
             toolRunBtn.disabled = false;
             toolRunBtn.innerHTML = '<span>Send</span> <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>';
             return;
         }
 
-        if (job.status === 'error') {
+        if (job.status === 'error' || job.status === 'failed') {
             const duration = Math.round(performance.now() - startTime);
             $('toolOutputBody').textContent = 'Error: ' + (job.error || job.message || 'Failed');
             $('toolResponseStatus').textContent = 'Error';
@@ -934,7 +1163,7 @@ async function pollToolProgress(jobId, def) {
 
         const progressText = formatProgress(job);
         $('toolOutputBody').textContent = progressText;
-        toolRunBtn.innerHTML = '<span>' + progressText.split('\n')[0] + '</span> <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="spin"><circle cx="12" cy="12" r="10" stroke-dasharray="50" stroke-dashoffset="20"/></svg>';
+        toolRunBtn.innerHTML = '<span>' + escapeHtml(progressText.split('\n')[0]) + '</span> <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="spin"><circle cx="12" cy="12" r="10" stroke-dasharray="50" stroke-dashoffset="20"/></svg>';
         await sleep(750);
     }
 }
@@ -957,7 +1186,7 @@ async function pollOverviewIndexProgress(jobId) {
             return;
         }
 
-        if (job.status === 'error') {
+        if (job.status === 'error' || job.status === 'failed') {
             semanticIndexStatus.textContent = 'Error: ' + (job.error || job.message || 'Failed');
             semanticIndexJobId = null;
             updateOverview();
@@ -1007,18 +1236,27 @@ if (semanticIndexBtn) {
 }
 
 toolRunBtn.addEventListener('click', async () => {
-    if (!activeTool || !selectedClientId) return;
-    const def = toolDefs[activeTool];
-    if (!def) return;
+    if (!activeTool) return;
+    const tool = toolsByName.get(activeTool);
+    if (!tool) return;
 
-    const vals = {};
-    def.fields.forEach(f => {
-        const el = document.getElementById('tf_' + f.key);
-        if (el) vals[f.key] = el.value;
-    });
+    let args;
+    try {
+        args = collectToolArgs(tool);
+    } catch (validationErr) {
+        clearToolOutputImages();
+        $('toolOutputBody').textContent = 'Validation error: ' + (validationErr.message || validationErr);
+        $('toolResponseStatus').textContent = 'INVALID';
+        $('toolResponseStatus').className = 'tool-res-badge tool-res-badge--error';
+        $('toolResponseTime').textContent = '0 ms';
+        return;
+    }
 
-    const payload = def.buildPayload(vals);
-    payload.clientId = selectedClientId;
+    const payload = {
+        type: tool.name,
+        ...(selectedClientId ? { targetClientId: selectedClientId } : {}),
+        args,
+    };
 
     toolRunBtn.disabled = true;
     toolRunBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="animation:spin 1s linear infinite"><circle cx="12" cy="12" r="10" stroke-dasharray="50" stroke-dashoffset="20"/></svg> Running…';
@@ -1034,21 +1272,24 @@ toolRunBtn.addEventListener('click', async () => {
 
         if (data.error) {
             const duration = Math.round(performance.now() - startTime);
+            renderToolOutputImages(data.images);
             $('toolOutputBody').textContent = 'Error: ' + data.error;
             $('toolResponseStatus').textContent = 'ERROR';
             $('toolResponseStatus').className = 'tool-res-badge tool-res-badge--error';
             $('toolResponseTime').textContent = duration + ' ms';
         } else if (data.jobId) {
-            await pollToolProgress(data.jobId, def);
+            await pollToolProgress(data.jobId);
         } else {
             const duration = Math.round(performance.now() - startTime);
+            renderToolOutputImages(data.images);
             $('toolOutputBody').textContent = typeof data.result === 'string' ? data.result : JSON.stringify(data.result, null, 2);
             $('toolResponseStatus').textContent = '200 OK';
             $('toolResponseStatus').className = 'tool-res-badge tool-res-badge--success';
-            $('toolResponseTime').textContent = duration + 'ms';
+            $('toolResponseTime').textContent = duration + ' ms';
         }
     } catch (e) {
         const duration = Math.round(performance.now() - startTime);
+        clearToolOutputImages();
         $('toolOutputBody').textContent = 'Network error: ' + e.message;
         $('toolResponseStatus').textContent = 'ERROR';
         $('toolResponseStatus').className = 'tool-res-badge tool-res-badge--error';
@@ -1058,6 +1299,8 @@ toolRunBtn.addEventListener('click', async () => {
     toolRunBtn.disabled = false;
     toolRunBtn.innerHTML = '<span>Send</span> <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>';
 });
+
+window.addEventListener('dashboard:client-selected', () => updateActiveToolScopeBadge());
 
 const spinStyle = document.createElement('style');
 spinStyle.textContent = '@keyframes spin { to { transform: rotate(360deg); } }';
@@ -2421,13 +2664,15 @@ function updateSemanticSearchVisibility() {
     const semanticIndexPanel = $('semanticIndexPanel');
     if (semanticIndexPanel) semanticIndexPanel.style.display = enabled ? '' : 'none';
 
-    const semanticToolItem = $('semanticSearchToolItem');
-    if (semanticToolItem) semanticToolItem.style.display = enabled ? '' : 'none';
+    if (toolsCatalogLoaded) renderToolsSidebar();
 
     if (!enabled) {
         if (semanticIndexBtn) semanticIndexBtn.disabled = true;
         if (semanticIndexStatus) semanticIndexStatus.textContent = 'Disabled';
-        if (activeTool === 'semantic-search') selectTool('script-grep');
+        if (activeTool === 'semantic-search-scripts' || activeTool === 'semantic-search') {
+            const fallback = toolsCatalog.find(isToolVisible);
+            if (fallback) selectTool(fallback.name);
+        }
     }
 
     updateProviderUI();
