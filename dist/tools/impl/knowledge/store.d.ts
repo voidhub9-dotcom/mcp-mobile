@@ -22,5 +22,6 @@ export interface KnowledgePatch {
 export declare function readKnowledge(placeId: number): Promise<GameKnowledge | null>;
 export declare function mergeKnowledge(placeId: number, patch: KnowledgePatch): Promise<GameKnowledge>;
 export declare function clearKnowledge(placeId: number): Promise<boolean>;
+export declare function listKnowledge(): Promise<GameKnowledge[]>;
 export declare function formatKnowledge(k: GameKnowledge): string;
 export declare function isKnowledgeEmpty(k: GameKnowledge): boolean;

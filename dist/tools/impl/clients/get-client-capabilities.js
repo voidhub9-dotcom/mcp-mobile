@@ -1,22 +1,26 @@
-import { getActiveClientId, resolveTargetClient } from "../../../bridge/handlers/shared/registry.js";
+import { z } from "zod";
+import { getRoutingClientId, resolveTargetClient } from "../../../bridge/handlers/shared/registry.js";
 import { toolTextResponse } from "../../factory.js";
-import { NO_CLIENT_ERROR } from "../../errors.js";
+import { INVALID_CLIENT_ERROR, NO_CLIENT_ERROR } from "../../errors.js";
 export default function register(server) {
     server.registerTool("get-client-capabilities", {
         title: "Get Active Client Capabilities",
-        description: "Returns the capability profile of the active Roblox client, including executor name, platform (mobile/desktop), and which APIs are available (loadstring, request, WebSocket, decompile, getscripts, firesignal, etc.). Use this to determine which tools will work on the connected client, especially for mobile executors with limited API support.",
-    }, async () => {
-        const clientId = getActiveClientId();
-        const target = resolveTargetClient(clientId);
+        description: "Returns the capability profile of the active/pinned (or specified) Roblox client, including executor name, platform (mobile/desktop), and which APIs are available (loadstring, request, WebSocket, decompile, getscripts, firesignal, hookmetamethod, etc.). Use this to determine which tools will work on the connected client, especially for mobile executors with limited API support.",
+        inputSchema: z.object({
+            clientId: z.string().describe("Optional client ID to inspect. Defaults to the active/pinned client.").optional(),
+        }),
+    }, async ({ clientId }) => {
+        const requestedId = clientId?.trim() || getRoutingClientId();
+        const target = resolveTargetClient(requestedId);
         if (!target)
-            return NO_CLIENT_ERROR;
+            return requestedId ? INVALID_CLIENT_ERROR : NO_CLIENT_ERROR;
         const lines = [];
         lines.push(`Client: ${target.clientId}`);
         lines.push(`Username: ${target.username}`);
         lines.push(`Place: ${target.placeName} (${target.placeId})`);
         lines.push(`Transport: ${target.transport}`);
         lines.push(`Mobile: ${target.mobile ? "Yes" : "No"}`);
-        if (target.mobile) {
+        if (target.executor || target.platform) {
             lines.push(`Executor: ${target.executor ?? "Unknown"}`);
             lines.push(`Platform: ${target.platform ?? "Unknown"}`);
         }
@@ -31,20 +35,27 @@ export default function register(server) {
             lines.push("");
             lines.push("Tool Availability:");
             const caps = target.capabilities;
+            const hasLoadstring = !!caps.loadstring;
+            const hasDecompile = !!(caps.decompile || caps.getscriptbytecode);
+            const hasHooks = !!(caps.hookmetamethod || caps.getrawmetatable);
             const toolChecks = [
-                { tool: "execute", available: !!caps.loadstring && (!!caps.setthreadidentity || !!caps.setidentity) },
-                { tool: "get-data-by-code", available: !!caps.loadstring },
+                { tool: "orient / get-game-info / get-player-state / get-game-guis", available: true },
+                { tool: "describe-screen", available: true, reason: "text stand-in when screenshots are unavailable" },
+                { tool: "execute / get-data-by-code", available: hasLoadstring },
+                { tool: "inspect-instance / fire-remote / interact-world / watch-instance", available: hasLoadstring },
+                { tool: "inspect-module", available: hasLoadstring, reason: "GC/upvalue modes also use getgc/debug.getupvalues when present" },
                 { tool: "get-console-output", available: true },
-                { tool: "get-game-info", available: true },
-                { tool: "search-instances", available: !!caps.loadstring },
-                { tool: "get-descendants-tree", available: !!caps.loadstring },
-                { tool: "get-script-content", available: !!(caps.decompile || caps.getscriptbytecode) },
-                { tool: "script-grep", available: !!caps.getscripts && !!caps.decompile },
+                { tool: "search-instances / get-descendants-tree", available: hasLoadstring },
+                { tool: "get-script-content", available: hasDecompile },
+                { tool: "script-grep / map-remotes", available: !!caps.getscripts && hasDecompile },
+                { tool: "check-script", available: true, reason: hasLoadstring ? "static lint + live Luau compile" : "static lint only" },
+                { tool: "measure-feature / server-hop / anti-afk", available: hasLoadstring },
+                { tool: "remote-spy / decrypt-remote", available: hasLoadstring && hasHooks, reason: hasHooks ? undefined : "needs hookmetamethod or getrawmetatable" },
+                { tool: "scan-anticheat / anticheat-bypass", available: hasLoadstring },
                 { tool: "type-text-box", available: true },
                 { tool: "click-button", available: !!caps.firesignal || !!caps.VirtualInputManager },
                 { tool: "client-screenshot", available: !!caps.screenshot || !!caps.takescreenshot || !!caps.screenshot_protocol, reason: "requires screenshot(), takescreenshot(), or executor screenshot:// support — on Windows the server falls back to an OS-level screenshot when the executor can't capture" },
                 { tool: "screenshot-window", available: !target.mobile, reason: target.mobile ? "Use client-screenshot on mobile." : undefined },
-                { tool: "remote-spy", available: !!caps.loadstring },
             ];
             for (const { tool, available, reason } of toolChecks) {
                 const status = available ? "[OK]" : "[NA]";

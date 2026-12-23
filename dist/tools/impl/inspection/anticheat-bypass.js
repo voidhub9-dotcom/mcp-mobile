@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { sendAndWait } from "../../factory.js";
+import { describeResponse, sendAndWait } from "../../factory.js";
 import { maxOutputCharsSchema } from "../../schemas.js";
 export default function register(server) {
     server.registerTool("anticheat-bypass", {
@@ -18,6 +18,8 @@ export default function register(server) {
                 .default("auto"),
             maxScripts: z
                 .number()
+                .min(5)
+                .max(50)
                 .describe("Max scripts to scan when auto-detecting (5-50). Default 20.")
                 .optional()
                 .default(20),
@@ -26,8 +28,9 @@ export default function register(server) {
     }, async ({ mode, target, maxScripts, maxOutputChars }) => sendAndWait({
         type: "anticheat-bypass",
         data: { mode, target, maxScripts },
+        timeoutMs: 45_000,
         maxOutputChars,
         stampClient: true,
-        failureMessage: () => "Failed to generate anti-cheat bypass.",
+        failureMessage: (response) => "Failed to generate anti-cheat bypass: " + describeResponse(response),
     }));
 }

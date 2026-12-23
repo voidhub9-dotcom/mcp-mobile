@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { sendFireAndForget } from "../../factory.js";
+import { sendFireAndForget, threadIdentityPreamble } from "../../factory.js";
 import { threadContextSchema } from "../../schemas.js";
 export default function register(server) {
     server.registerTool("execute", {
@@ -15,7 +15,7 @@ export default function register(server) {
         console.error(`Executing code in thread ${threadContext}...`);
         return sendFireAndForget({
             type: "execute",
-            data: { source: `setthreadidentity(${threadContext})\n${code}` },
+            data: { source: `${threadIdentityPreamble(threadContext)}\n${code}` },
             successMessage: `Code has been scheduled to be run in thread context ${threadContext}.`,
         });
     });

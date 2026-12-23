@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { sendAndWait, toolTextResponse } from "../../factory.js";
+import { sendAndWait, threadIdentityPreamble, toolTextResponse } from "../../factory.js";
 import { threadContextSchema } from "../../schemas.js";
 import { formatMeasurement, parseActionOutput, parseProbeOutput, runMeasurement, wrapAction, wrapProbe } from "./measure.js";
 
@@ -52,7 +52,7 @@ export default function register(server: McpServer): void {
         const call = async (code: string, timeoutMs: number): Promise<string | { error: string }> => {
             const res = await sendAndWait({
                 type: "get-data-by-code",
-                data: { source: `setthreadidentity(${threadContext});${code}` },
+                data: { source: `${threadIdentityPreamble(threadContext)}\n${code}` },
                 timeoutMs,
                 maxOutputChars: 4000,
             });

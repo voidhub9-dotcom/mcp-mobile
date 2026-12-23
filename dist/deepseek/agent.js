@@ -1,6 +1,6 @@
 import { getMcpClient } from "./mcp-client.js";
 import { DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL, DEEPSEEK_MAX_TOKENS, } from "../config.js";
-const MAX_TOOL_ROUNDS = 8;
+const MAX_TOOL_ROUNDS = 20;
 async function getTools() {
     const client = getMcpClient();
     if (!client)

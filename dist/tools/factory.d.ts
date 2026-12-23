@@ -20,6 +20,8 @@ export interface ToolOutputOptions {
 export declare function normalizeMaxOutputChars(value: unknown, fallback?: number): number;
 export declare function formatToolText(text: string, options?: ToolOutputOptions): string;
 export declare function toolTextResponse(text: string, options?: ToolOutputOptions, isError?: boolean): ToolTextResponse;
+export declare function threadIdentityPreamble(level: number): string;
+export declare function stripClientStamp(text: string): string;
 export declare function clientStampPrefix(): string;
 export declare function describeResponse(response: RobloxResponse | undefined): string;
 export interface SendAndWaitOptions {
@@ -27,6 +29,7 @@ export interface SendAndWaitOptions {
     data: Record<string, unknown>;
     timeoutMs?: number;
     maxOutputChars?: number;
+    skipTruncation?: boolean;
     truncationHint?: string;
     failureField?: "output" | "error";
     failureMessage?: (response: RobloxResponse | undefined) => string;

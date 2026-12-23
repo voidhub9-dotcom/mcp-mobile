@@ -1,5 +1,6 @@
 import { readJsonBody } from "../../body.js";
 import { DEEPSEEK_API_KEY, DEEPSEEK_MODEL, } from "../../../config.js";
+import { SERVER_INSTRUCTIONS } from "../../../bridge/mcp-transport.js";
 import { runAgentLoop } from "../../../deepseek/agent.js";
 function jsonOk(res, data) {
     res.writeHead(200, { "Content-Type": "application/json" });
@@ -19,10 +20,7 @@ export async function POST(req, res) {
         const messages = [
             {
                 role: "system",
-                content: "You are an AI assistant with access to a Roblox executor via MCP tools. " +
-                    "You can inspect the game, execute Luau code, search scripts, interact with GUI elements, " +
-                    "take screenshots, and more. Use the available tools to fulfill the user's requests. " +
-                    "Always explain what you're doing and share the results of tool calls.",
+                content: SERVER_INSTRUCTIONS,
             },
         ];
         if (history && Array.isArray(history)) {

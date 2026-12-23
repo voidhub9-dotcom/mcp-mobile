@@ -346,6 +346,42 @@ header .logo { width: 30px; height: 30px; border-radius: 9px; font-size: 0; colo
 .modal input, .modal select { background: #000; border: 1px solid #2a2a2f; border-radius: 12px; color: var(--text); font-family: inherit; font-size: 15px; }
 .modal button { font-family: inherit; font-weight: 600; border-radius: 12px; }
 .modal button.primary { background: linear-gradient(180deg,#fff,#e6e6ea); color: #0a0a0a; border: 1px solid #fff; }
+.quick-prompts {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 0 16px 4px;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  flex-shrink: 0;
+  scrollbar-width: none;
+}
+.quick-prompts::-webkit-scrollbar { display: none; }
+.quick-prompt-chip {
+  flex: none;
+  background: var(--surface2);
+  border: 1px solid #2a2a2f;
+  color: var(--text-muted);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+}
+.quick-prompt-chip:hover { color: var(--text); border-color: #4a4a55; }
+.tool-expand-btn {
+  margin-top: 6px;
+  background: transparent;
+  border: 1px solid #2a2a2f;
+  color: var(--accent);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+  font-family: inherit;
+}
 </style>
 </head>
 <body>
@@ -359,9 +395,17 @@ header .logo { width: 30px; height: 30px; border-radius: 9px; font-size: 0; colo
 </header>
 
 <div id="chat">
-  <div class="msg ai">Welcome to VoidHub AI! I can help you inspect games, execute Luau code, search scripts, interact with GUI, and more.
+  <div class="msg ai">Welcome to VoidHub AI! I can help you inspect games, map remotes, spy on live traffic, verify Luau scripts, interact with the world/GUI, and more using all connected MCP tools.
 
-Tap Settings to configure your AI endpoint, then ask me anything.</div>
+Tap Settings to configure your AI endpoint, or tap a quick action below.</div>
+</div>
+
+<div class="quick-prompts" id="quick-prompts">
+  <button class="quick-prompt-chip" type="button" onclick="useQuickPrompt('Orient on the current game and summarize the main systems and next steps.')">Orient on game</button>
+  <button class="quick-prompt-chip" type="button" onclick="useQuickPrompt('Map all remotes used by client scripts and show their exact arguments.')">Map remotes</button>
+  <button class="quick-prompt-chip" type="button" onclick="useQuickPrompt('Run remote-spy for 5 seconds and summarize what remotes fired.')">Spy remotes (5s)</button>
+  <button class="quick-prompt-chip" type="button" onclick="useQuickPrompt('Scan the game for anti-cheat systems and summarize any risks.')">Scan anti-cheat</button>
+  <button class="quick-prompt-chip" type="button" onclick="useQuickPrompt('Describe what is currently on screen and list interactive buttons.')">Describe screen</button>
 </div>
 
 <div id="input-area">
@@ -647,22 +691,39 @@ async function sendMessage() {
 
     if (data.toolCalls && data.toolCalls.length > 0) {
       for (var i = 0; i < data.toolCalls.length; i++) {
-        var tc = data.toolCalls[i];
-        var toolDiv = document.createElement('div');
-        toolDiv.className = 'msg tool';
-        var header = document.createElement('div');
-        header.className = 'tool-header';
-        header.textContent = '\\u2699 ' + tc.name;
-        var args = document.createElement('div');
-        args.textContent = 'Input: ' + tc.input;
-        var result = document.createElement('div');
-        result.textContent = 'Result: ' + (tc.result || '').slice(0, 500);
-        result.style.marginTop = '4px';
-        result.style.color = 'var(--text)';
-        toolDiv.appendChild(header);
-        toolDiv.appendChild(args);
-        toolDiv.appendChild(result);
-        document.getElementById('chat').appendChild(toolDiv);
+        (function(tc) {
+          var toolDiv = document.createElement('div');
+          toolDiv.className = 'msg tool';
+          var header = document.createElement('div');
+          header.className = 'tool-header';
+          header.textContent = '\\u2699 ' + tc.name;
+          var args = document.createElement('div');
+          args.textContent = 'Input: ' + tc.input;
+          var fullResult = tc.result || '';
+          var result = document.createElement('div');
+          var isLong = fullResult.length > 400;
+          result.textContent = 'Result: ' + (isLong ? fullResult.slice(0, 400) + '...' : fullResult);
+          result.style.marginTop = '4px';
+          result.style.color = 'var(--text)';
+          toolDiv.appendChild(header);
+          toolDiv.appendChild(args);
+          toolDiv.appendChild(result);
+          if (isLong) {
+            var expanded = false;
+            var toggleBtn = document.createElement('button');
+            toggleBtn.type = 'button';
+            toggleBtn.className = 'tool-expand-btn';
+            toggleBtn.textContent = 'Show full output (' + fullResult.length + ' chars)';
+            toggleBtn.onclick = function() {
+              expanded = !expanded;
+              result.textContent = 'Result: ' + (expanded ? fullResult : fullResult.slice(0, 400) + '...');
+              toolDiv.style.maxHeight = expanded ? 'none' : '200px';
+              toggleBtn.textContent = expanded ? 'Collapse output' : 'Show full output (' + fullResult.length + ' chars)';
+            };
+            toolDiv.appendChild(toggleBtn);
+          }
+          document.getElementById('chat').appendChild(toolDiv);
+        })(data.toolCalls[i]);
       }
       scrollToBottom();
     }
@@ -681,6 +742,13 @@ async function sendMessage() {
     document.getElementById('send-btn').disabled = false;
     document.getElementById('msg-input').focus();
   }
+}
+
+function useQuickPrompt(text) {
+  var input = document.getElementById('msg-input');
+  input.value = text;
+  autoResize(input);
+  sendMessage();
 }
 
 document.getElementById('msg-input').focus();

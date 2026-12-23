@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+export declare const SERVER_INSTRUCTIONS: string;
 export declare function createMcpServer(): McpServer;
 interface McpSession {
     transport: StreamableHTTPServerTransport;

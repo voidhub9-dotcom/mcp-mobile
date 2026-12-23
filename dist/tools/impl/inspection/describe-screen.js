@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { sendAndWait } from "../../factory.js";
+import { describeResponse, sendAndWait } from "../../factory.js";
 import { maxOutputCharsSchema } from "../../schemas.js";
 export default function register(server) {
     server.registerTool("describe-screen", {
@@ -16,8 +16,9 @@ export default function register(server) {
     }, async ({ maxItems, maxOutputChars }) => sendAndWait({
         type: "describe-screen",
         data: { maxItems },
+        timeoutMs: 20_000,
         maxOutputChars,
         stampClient: true,
-        failureMessage: () => "Failed to describe the screen.",
+        failureMessage: (response) => "Failed to describe the screen: " + describeResponse(response),
     }));
 }

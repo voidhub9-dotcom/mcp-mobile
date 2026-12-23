@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { getActiveClientId, getClientMonitoring, resolveTargetClient } from "../../../bridge/handlers/shared/registry.js";
+import { getClientMonitoring, getRoutingClientId, resolveTargetClient } from "../../../bridge/handlers/shared/registry.js";
 import { toolTextResponse } from "../../factory.js";
-import { NO_CLIENT_ERROR } from "../../errors.js";
+import { INVALID_CLIENT_ERROR, NO_CLIENT_ERROR } from "../../errors.js";
 
 function formatDuration(ms: number): string {
     const totalSeconds = Math.max(0, Math.floor(ms / 1000));
@@ -16,10 +16,11 @@ function formatDuration(ms: number): string {
 export default function register(server: McpServer): void {
     server.registerTool("get-connector-health", {
         title: "Get Connector Health",
-        description: "Returns a read-only health report for the active Roblox connector: current place and server, uptime, idle time, reconnect count, and session-change status. Use this first when diagnosing a dropped bridge or unexpected server change.",
+        description: "Returns a read-only health report for the active/pinned Roblox connector: current place and server, uptime, idle time, reconnect count, and session-change status. Use this first when diagnosing a dropped bridge or unexpected server change.",
     }, async () => {
-        const target = resolveTargetClient(getActiveClientId());
-        if (!target) return NO_CLIENT_ERROR;
+        const routedId = getRoutingClientId();
+        const target = resolveTargetClient(routedId);
+        if (!target) return routedId ? INVALID_CLIENT_ERROR : NO_CLIENT_ERROR;
 
         const health = getClientMonitoring(target);
         const lines = [

@@ -1,15 +1,16 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { getActiveClientId, getClientMonitoring, resolveTargetClient } from "../../../bridge/handlers/shared/registry.js";
+import { getClientMonitoring, getRoutingClientId, resolveTargetClient } from "../../../bridge/handlers/shared/registry.js";
 import { toolTextResponse } from "../../factory.js";
-import { NO_CLIENT_ERROR } from "../../errors.js";
+import { INVALID_CLIENT_ERROR, NO_CLIENT_ERROR } from "../../errors.js";
 
 export default function register(server: McpServer): void {
     server.registerTool("get-session-alerts", {
         title: "Get Session Change Alerts",
-        description: "Returns read-only alerts recorded when the active Roblox connector reports a different place or server JobId. This tool observes and reports session changes; it never blocks, forces, or overrides Roblox teleports.",
+        description: "Returns read-only alerts recorded when the active/pinned Roblox connector reports a different place or server JobId. This tool observes and reports session changes; it never blocks, forces, or overrides Roblox teleports.",
     }, async () => {
-        const target = resolveTargetClient(getActiveClientId());
-        if (!target) return NO_CLIENT_ERROR;
+        const routedId = getRoutingClientId();
+        const target = resolveTargetClient(routedId);
+        if (!target) return routedId ? INVALID_CLIENT_ERROR : NO_CLIENT_ERROR;
 
         const health = getClientMonitoring(target);
         if (health.sessionAlerts.length === 0) {

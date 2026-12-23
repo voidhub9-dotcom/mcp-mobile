@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { getActiveClientId, resolveTargetClient } from "../../../bridge/handlers/shared/registry.js";
+import { getRoutingClientId, resolveTargetClient } from "../../../bridge/handlers/shared/registry.js";
 import { toolTextResponse } from "../../factory.js";
 import { maxOutputCharsSchema } from "../../schemas.js";
 import path from "node:path";
@@ -654,7 +654,7 @@ export default function register(server) {
         let resolvedPlaceId = placeId;
         let name = gameName;
         if (resolvedPlaceId === undefined || !name) {
-            const target = resolveTargetClient(getActiveClientId());
+            const target = resolveTargetClient(getRoutingClientId());
             if (target) {
                 if (resolvedPlaceId === undefined && target.placeId)
                     resolvedPlaceId = target.placeId;

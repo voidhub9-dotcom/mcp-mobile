@@ -74,23 +74,69 @@ def add(path, name, value):
         return ".".join([*path, name])
 
 
+def resolve_node(data, dot_path: str):
+    parts = [p for p in dot_path.strip().split(".") if p]
+    if parts and parts[0] == "game":
+        parts = parts[1:]
+    if not parts:
+        raise ValueError("Provide a non-empty instance path like Workspace.Tower")
+    cur = data["tree"]
+    for segment in parts:
+        name_of(segment)
+        if not isinstance(cur, dict) or segment not in cur or not isinstance(cur[segment], dict):
+            raise ValueError(f"Instance not found: {'.'.join(parts)}")
+        cur = cur[segment]
+    return parts, cur
+
+
+ALLOWED_MATERIALS = {
+    "Plastic", "SmoothPlastic", "Wood", "WoodPlanks", "Slate", "Concrete",
+    "CorrodedMetal", "DiamondPlate", "Foil", "Grass", "Ice", "Marble",
+    "Granite", "Brick", "Pebble", "Sand", "Fabric", "Metal", "Neon",
+    "Glass", "ForceField", "Asphalt", "Basalt", "CrackedLava", "Glacier",
+    "Ground", "LeafyGrass", "Limestone", "Mud", "Pavement", "Rock",
+    "Salt", "Sandstone", "Snow", "Cobblestone",
+}
+
+TOP_LEVEL_SERVICES = {
+    "Workspace", "Lighting", "ReplicatedStorage", "ServerScriptService",
+    "ServerStorage", "StarterGui", "StarterPack", "StarterPlayer",
+    "SoundService", "Teams",
+}
+
+
 class Block(BaseModel):
     position: tuple[float, float, float]
     size: tuple[float, float, float]
     rgb: tuple[int, int, int] = (57, 181, 144)
+    name: str | None = None
+    material: str | None = None
+    transparency: float = 0.0
+    can_collide: bool = True
+    anchored: bool = True
 
     def build(self, kind="Part"):
         if not all(0.05 <= x <= 2048 for x in self.size):
             raise ValueError("Invalid size")
         if not all(0 <= x <= 255 for x in self.rgb):
             raise ValueError("Invalid color")
-        return node(
-            kind,
-            Anchored=True,
-            Position=self.position,
-            Size=self.size,
-            Color=[x / 255 for x in self.rgb],
-        )
+        if not 0.0 <= self.transparency <= 1.0:
+            raise ValueError("Transparency must be between 0.0 and 1.0")
+        if self.material is not None and self.material not in ALLOWED_MATERIALS:
+            raise ValueError(f"Unsupported material: {self.material}")
+        props = {
+            "Anchored": self.anchored,
+            "Position": self.position,
+            "Size": self.size,
+            "Color": [x / 255 for x in self.rgb],
+        }
+        if self.transparency != 0.0:
+            props["Transparency"] = self.transparency
+        if not self.can_collide:
+            props["CanCollide"] = False
+        if self.material is not None:
+            props["Material"] = self.material
+        return node(kind, **props)
 
 
 @mcp.tool()
@@ -120,9 +166,13 @@ def create_map(name: str, width: int = 100) -> str:
 def build_model(
     name: str, parts: Annotated[list[Block], Field(min_length=1, max_length=500)]
 ) -> str:
-    """Build a named model from anchored blocks in world coordinates."""
+    """Build a named model from blocks in world coordinates (supports color, material, transparency, collision, custom part names)."""
     model = {"$className": "Model"}
-    model.update({f"Block{i}": part.build() for i, part in enumerate(parts)})
+    for i, part in enumerate(parts):
+        part_name = name_of(part.name) if part.name else f"Block{i}"
+        if part_name in model:
+            raise ValueError(f"Duplicate part name in model: {part_name}")
+        model[part_name] = part.build()
     return add(["Workspace"], name, model)
 
 
@@ -134,6 +184,86 @@ def add_spawn(name: str, position: tuple[float, float, float]) -> str:
         name,
         Block(position=position, size=(8, 1, 8)).build("SpawnLocation"),
     )
+
+
+@mcp.tool()
+def set_lighting(
+    clock_time: float | None = None,
+    brightness: float | None = None,
+    ambient_rgb: tuple[int, int, int] | None = None,
+    outdoor_ambient_rgb: tuple[int, int, int] | None = None,
+    fog_start: float | None = None,
+    fog_end: float | None = None,
+    global_shadows: bool | None = None,
+    exposure_compensation: float | None = None,
+) -> dict:
+    """Configure Lighting service properties (time of day, brightness, ambient colors, fog, shadows)."""
+    updates: dict = {}
+    if clock_time is not None:
+        if not 0.0 <= clock_time <= 24.0:
+            raise ValueError("clock_time must be between 0 and 24")
+        updates["ClockTime"] = clock_time
+    if brightness is not None:
+        if not 0.0 <= brightness <= 10.0:
+            raise ValueError("brightness must be between 0 and 10")
+        updates["Brightness"] = brightness
+    if ambient_rgb is not None:
+        if not all(0 <= x <= 255 for x in ambient_rgb):
+            raise ValueError("Invalid ambient_rgb")
+        updates["Ambient"] = [x / 255 for x in ambient_rgb]
+    if outdoor_ambient_rgb is not None:
+        if not all(0 <= x <= 255 for x in outdoor_ambient_rgb):
+            raise ValueError("Invalid outdoor_ambient_rgb")
+        updates["OutdoorAmbient"] = [x / 255 for x in outdoor_ambient_rgb]
+    if fog_start is not None:
+        if fog_start < 0:
+            raise ValueError("fog_start must be >= 0")
+        updates["FogStart"] = fog_start
+    if fog_end is not None:
+        if fog_end < 0:
+            raise ValueError("fog_end must be >= 0")
+        updates["FogEnd"] = fog_end
+    if global_shadows is not None:
+        updates["GlobalShadows"] = global_shadows
+    if exposure_compensation is not None:
+        if not -3.0 <= exposure_compensation <= 3.0:
+            raise ValueError("exposure_compensation must be between -3 and 3")
+        updates["ExposureCompensation"] = exposure_compensation
+    if not updates:
+        raise ValueError("Provide at least one lighting property to update")
+    with lock:
+        data = read()
+        lighting = data["tree"].setdefault("Lighting", {"$className": "Lighting"})
+        props = lighting.setdefault("$properties", {})
+        props.update(updates)
+        save(data)
+        return props
+
+
+@mcp.tool()
+def add_remote(
+    name: str,
+    kind: Literal["RemoteEvent", "RemoteFunction", "BindableEvent", "BindableFunction", "Folder"] = "RemoteEvent",
+    folder: str | None = None,
+) -> str:
+    """Add a RemoteEvent, RemoteFunction, BindableEvent, BindableFunction, or Folder under ReplicatedStorage (optionally inside a subfolder)."""
+    path = ["ReplicatedStorage"]
+    if folder:
+        for seg in folder.strip().split("."):
+            if seg:
+                path.append(name_of(seg))
+    with lock:
+        data = read()
+        parent = data["tree"]
+        for i, seg in enumerate(path):
+            cls = seg if i == 0 else "Folder"
+            parent = parent.setdefault(seg, {"$className": cls})
+        name_of(name)
+        if name in parent or "$path" in parent:
+            raise ValueError("Choose an unused name under an inline parent")
+        parent[name] = {"$className": kind}
+        save(data)
+        return ".".join([*path, name])
 
 
 @mcp.tool()
@@ -152,6 +282,70 @@ def create_script(
             p.write_text(source, encoding="utf8")
             run("luau-compile", "--null", str(p))
         return add(target, name, node(cls, Source=source))
+
+
+@mcp.tool()
+def read_script(path: str) -> str:
+    """Read the Luau source of an existing script in the project manifest by dot-path (e.g. ServerScriptService.Main)."""
+    with lock:
+        data = read()
+        parts, target = resolve_node(data, path)
+        props = target.get("$properties", {})
+        if "Source" not in props:
+            raise ValueError(f"{'.'.join(parts)} is not an inline script with a Source property")
+        return props["Source"]
+
+
+@mcp.tool()
+def update_script(path: str, source: str) -> str:
+    """Compile and replace the Luau source of an existing inline script by dot-path."""
+    with lock:
+        data = read()
+        parts, target = resolve_node(data, path)
+        cls = target.get("$className", "")
+        if cls not in {"Script", "LocalScript", "ModuleScript"}:
+            raise ValueError(f"{'.'.join(parts)} is a {cls or 'non-script'}, not a Script/LocalScript/ModuleScript")
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "script.luau"
+            p.write_text(source, encoding="utf8")
+            run("luau-compile", "--null", str(p))
+        target.setdefault("$properties", {})["Source"] = source
+        save(data)
+        return ".".join(parts)
+
+
+@mcp.tool()
+def set_properties(path: str, properties: dict) -> dict:
+    """Update properties on an existing inline instance by dot-path (validated via rojo build before saving)."""
+    if not properties:
+        raise ValueError("Provide at least one property to update")
+    if "Source" in properties:
+        raise ValueError("Use update_script to modify Source so Luau syntax is compiled and verified")
+    with lock:
+        data = read()
+        parts, target = resolve_node(data, path)
+        if "$path" in target:
+            raise ValueError("Cannot edit properties of a file-backed ($path) node directly")
+        props = target.setdefault("$properties", {})
+        props.update(properties)
+        save(data)
+        return {"path": ".".join(parts), "properties": props}
+
+
+@mcp.tool()
+def delete_instance(path: str) -> str:
+    """Delete an existing non-service instance by dot-path (validated via rojo build before saving)."""
+    with lock:
+        data = read()
+        parts, _ = resolve_node(data, path)
+        if len(parts) == 1 and parts[0] in TOP_LEVEL_SERVICES:
+            raise ValueError(f"Refusing to delete top-level service {parts[0]}")
+        parent = data["tree"]
+        for seg in parts[:-1]:
+            parent = parent[seg]
+        del parent[parts[-1]]
+        save(data)
+        return ".".join(parts)
 
 
 @mcp.tool()

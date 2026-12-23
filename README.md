@@ -18,22 +18,17 @@ Use it to see connected Roblox clients, inspect scripts, run tools, view server 
 
 ## Features
 
-- **Code Execution** — Run Lua code and fetch data from the game client.
-- **Script Inspection** — Decompile scripts and search across all sources.
-- **Instance Search** — CSS-like selectors and hierarchy trees.
-- **Remote Spy** — Intercept, log, block, and ignore Remotes/Bindables via [Cobalt](https://github.com/notpoiu/cobalt). Basic remote inventory mode as fallback.
-- **GUI Interaction** — Click buttons and type into text boxes.
-- **Screenshot** — Capture screenshots on Windows (OS-level) or any platform (client-side viewport capture). The AI receives actual images it can visually analyze.
-- **Multi-Client** — Connect multiple Roblox clients at once.
-- **Primary / Secondary** — Multiple MCP instances auto-coordinate with automatic promotion. Supports remote relaying via `--baseurl`. See [Advanced](docs/advanced.md).
-- **Game Understanding** — Player state snapshot, game GUI inspection, activity tracing, and game system discovery for writing automation scripts.
-- **Anti-Cheat Tools** — Scan games for anti-cheat systems with detailed severity-level reports.
-- **Anti-AFK** — Automatically prevents idle disconnections by responding to the `Player.Idled` event. Keeps you in the game. Control it on demand with the `anti-afk` MCP tool (`enable` / `disable` / `status`).
-- **Server Hop** — Hop the connected client to another public server (`random`, `lowest-players`, `lowest-ping`, or an exact `jobId`), into a different game entirely (`placeId`), or back into the current server (`rejoin`). The connector queues itself via `queue_on_teleport` so the bridge auto-reloads in the destination server and the agent keeps remote control while you are away. See [Server Hop](#server-hop).
-- **Termux Phone Agent** — a shell agent for Termux on the phone, served the same way as the in-game connectors. The `phone-shell` tool runs commands on the phone and returns output and exit code. This is how the agent moves you between GAMES (`termux-open-url "roblox://placeId=..."`), since Roblox blocks cross-creator teleports from inside a client. See [Termux Phone Agent](#termux-phone-agent).
-- **VoidHub RPC (Discord Rich Presence)** — Link your Discord account once and the server (cloud, phone or PC) shows **VoidHub RPC** as your Discord activity while MCP tools run (e.g. "Making a script"), then clears it after a few idle minutes. No Discord desktop app or local RPC needed. See [VoidHub RPC](docs/discord-rpc.md).
-- **Claude Remote Connector Support** — Works as a secure custom connector in Claude's web interface. See the [Claude Remote Connector Guide](docs/claude-connector.md).
-- **Custom AI Chat** — Built-in chat interface at `/ai` supporting any Anthropic-compatible API with api-key, bearer token, or custom header auth. Screenshot images are passed to the AI as vision content.
+- **58 Built-In MCP Tools** — Full game discovery, script inspection, live remote spying/testing, 3D world & 2D GUI interaction, anti-cheat analysis, multi-client fleet control, persistent game memory, and live AI Loop tracking. All 58 tools are runnable directly from the web dashboard's **Tools** tab (Form or Raw JSON mode, search, recent-run replay, and inline screenshot previews) and listed dynamically at `/mcp-info`.
+- **Deep Inspection & Discovery** — `orient` (one-shot briefing), `inspect-instance` (properties, attributes, tags, children, live connections), `inspect-module` (`require()` snapshots, `getgc(true)` table search, closure upvalues/constants), `watch-instance` (chronological live event watcher), `search-instances`, `get-descendants-tree`, `get-player-state`, `get-game-guis`, `find-game-systems`, `trace-game-activity`, `describe-screen`, `research-game`, `get-console-output`, `get-game-info`.
+- **Scripts & Static Verification** — `script-grep`, `semantic-search-scripts`, `get-script-content`, `get-ai-script-context`, `map-remotes` (exact call sites & payloads from game scripts), and `check-script` (static linter + real in-game Luau compiler check).
+- **Execution & Benchmarking** — `execute`, `execute-file`, `get-data-by-code`, `measure-feature` (baseline/active/settle numeric rate benchmark), `broadcast-execute`, and `broadcast-get-data`.
+- **Remote Spy & Probing** — `remote-spy` (inline & background outgoing/incoming capture with full paths, callers, and summary grouping), `fire-remote` (structured `FireServer`/`InvokeServer` testing with dry-run and state-diff observation), `decrypt-remote` (obfuscated remote scanner & reversible hooks), `scan-anticheat`, and `anticheat-bypass`.
+- **3D World, GUI & Screenshots** — `interact-world` (teleport, `ProximityPrompt`, `ClickDetector`, `TouchInterest`), `click-button`, `type-text-box`, `client-screenshot` (cross-platform in-game capture with optional paste-void link), `screenshot-window`, and `list-roblox-windows`.
+- **Multi-Client, Anti-AFK, Server Hop & Termux Phone Agent** — `list-clients`, `set-active-client`, `pin-client`, `unpin-client`, `get-client-capabilities`, `get-connector-health`, `get-loadstring` (mobile/desktop + HTTPS/auth aware), `get-session-alerts`, `create-diagnostic-snapshot`, `anti-afk` MCP tool (`enable`, `disable`, `status`), `server-hop`, `phone-shell`, and `discord-status`.
+- **Persistent Game Memory & Verified AI Loop** — `remember-game` (with `clear`), `recall-game` (with `listAll`), and `task-begin` / `task-step` / `task-report` / `task-status` / `task-complete` / `task-abort` synced with the dashboard's **AI Loop** panel and real Stop button.
+- **Studio Builder MCP (`studio-builder/`)** — Independent Python/Rojo MCP server for creating, editing, compiling, and exporting Roblox Studio `.rbxl` places (including lighting, remotes, script read/update, property editing, instance deletion, and gated Open Cloud publishing). See [Studio Builder README](studio-builder/README.md).
+- **VoidHub RPC (Discord Rich Presence)** — Link your Discord account once and the server shows **VoidHub RPC** as your Discord activity while MCP tools run. See [VoidHub RPC](docs/discord-rpc.md).
+- **Claude Remote Connector & Built-In AI Chat (`/ai`)** — Works as a custom connector in Claude web/mobile ([guide](docs/claude-connector.md)) or via the built-in `/ai` chat UI (synced with the full MCP playbook, AI Loop Stop handling, quick prompts, and vision screenshots).
 - **Mobile Support** — Works with mobile executors (Delta, CodeX, VegaX, etc.) with fallbacks for missing APIs. See the [Mobile Setup Guide](docs/setup-mobile.md) or [Mobile-Only Setup Guide](docs/setup-mobile-only.md).
 
 ## Tutorial

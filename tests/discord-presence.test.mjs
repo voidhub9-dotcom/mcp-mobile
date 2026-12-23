@@ -54,13 +54,13 @@ test("authorize URL requests the Social SDK scopes with a one-time state", () =>
 
 test("tokens are encrypted at rest and decrypt back", async () => {
     installFetch(() => json(200, {
-        access_token: "AT1", refresh_token: "RT1", expires_in: 604800, scope: "openid sdk.social_layer_presence", token_type: "Bearer",
+        access_token: "TEST_ACCESS_TOKEN_1", refresh_token: "TEST_REFRESH_TOKEN_1", expires_in: 604800, scope: "openid sdk.social_layer_presence", token_type: "Bearer",
         id_token: `x.${Buffer.from(JSON.stringify({ sub: "999" })).toString("base64url")}.y`,
     }));
     const link = await oauth.exchangeCode("default", "CODE");
     assert.equal(link.discordUserId, "999");
     const raw = readFileSync(process.env.DISCORD_TOKEN_STORE_PATH, "utf8");
-    assert.ok(!raw.includes("AT1") && !raw.includes("RT1"), "plaintext tokens must not hit disk");
+    assert.ok(!raw.includes("TEST_ACCESS_TOKEN_1") && !raw.includes("TEST_REFRESH_TOKEN_1"), "plaintext tokens must not hit disk");
     assert.equal(calls.at(-1).body.includes("grant_type=authorization_code"), true);
 });
 

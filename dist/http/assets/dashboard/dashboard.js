@@ -1040,6 +1040,115 @@ function selectTool(toolKey) {
             `</tr>`;
         }).join('');
     }
+    const rawJsonEl = $('toolRawJsonInput');
+    if (rawJsonEl) rawJsonEl.value = '{}';
+    renderToolHistory();
+}
+
+let toolInputMode = 'form';
+const TOOL_HISTORY_STORAGE_KEY = 'roblox-mcp-tool-history';
+
+function loadToolHistory() {
+    try {
+        const parsed = JSON.parse(localStorage.getItem(TOOL_HISTORY_STORAGE_KEY) || '[]');
+        return Array.isArray(parsed) ? parsed.slice(0, 12) : [];
+    } catch {
+        return [];
+    }
+}
+
+function recordToolHistory(toolName, args, ok) {
+    try {
+        const history = loadToolHistory();
+        const serialized = JSON.stringify(args || {});
+        const filtered = history.filter(item => !(item.tool === toolName && JSON.stringify(item.args || {}) === serialized));
+        filtered.unshift({ tool: toolName, args: args || {}, ok: Boolean(ok), at: Date.now() });
+        localStorage.setItem(TOOL_HISTORY_STORAGE_KEY, JSON.stringify(filtered.slice(0, 12)));
+        renderToolHistory();
+    } catch {}
+}
+
+function applyArgsToToolForm(tool, args) {
+    const obj = args && typeof args === 'object' ? args : {};
+    const fields = schemaFieldsForTool(tool);
+    for (const f of fields) {
+        const el = document.getElementById('tf_' + f.key);
+        if (!el) continue;
+        const val = obj[f.key];
+        if (val === undefined || val === null) {
+            el.value = '';
+        } else if (f.type === 'array' || f.type === 'object') {
+            el.value = JSON.stringify(val, null, 2);
+        } else {
+            el.value = String(val);
+        }
+    }
+    const rawJsonEl = $('toolRawJsonInput');
+    if (rawJsonEl) rawJsonEl.value = JSON.stringify(obj, null, 2);
+}
+
+function renderToolHistory() {
+    const bar = $('toolHistoryBar');
+    if (!bar) return;
+    const history = loadToolHistory();
+    if (history.length === 0) {
+        bar.innerHTML = '';
+        return;
+    }
+    bar.innerHTML = history.slice(0, 6).map((item, idx) =>
+        `<button type="button" class="tool-history-chip" data-history-idx="${idx}" title="${escapeHtml(item.tool + ' ' + JSON.stringify(item.args || {}))}">` +
+            `<span class="tool-history-dot${item.ok ? '' : ' tool-history-dot--err'}"></span>` +
+            `<span>${escapeHtml(item.tool)}</span>` +
+        `</button>`
+    ).join('');
+    bar.querySelectorAll('.tool-history-chip').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const idx = Number(btn.dataset.historyIdx);
+            const entry = loadToolHistory()[idx];
+            if (!entry || !toolsByName.has(entry.tool)) return;
+            selectTool(entry.tool);
+            applyArgsToToolForm(toolsByName.get(entry.tool), entry.args);
+        });
+    });
+}
+
+function setToolInputMode(mode) {
+    if (mode !== 'form' && mode !== 'json') return;
+    const tool = activeTool ? toolsByName.get(activeTool) : null;
+    if (mode === 'json' && toolInputMode === 'form' && tool) {
+        try {
+            const args = collectToolArgsFromForm(tool, true);
+            const rawJsonEl = $('toolRawJsonInput');
+            if (rawJsonEl) rawJsonEl.value = JSON.stringify(args, null, 2);
+        } catch {}
+    } else if (mode === 'form' && toolInputMode === 'json' && tool) {
+        try {
+            const rawJsonEl = $('toolRawJsonInput');
+            const parsed = JSON.parse((rawJsonEl?.value || '{}').trim() || '{}');
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                applyArgsToToolForm(tool, parsed);
+            }
+        } catch {}
+    }
+    toolInputMode = mode;
+    const formWrap = $('toolParamsFormWrap');
+    const jsonWrap = $('toolParamsJsonWrap');
+    if (formWrap) formWrap.hidden = mode !== 'form';
+    if (jsonWrap) jsonWrap.hidden = mode !== 'json';
+    const formBtn = $('toolModeFormBtn');
+    const jsonBtn = $('toolModeJsonBtn');
+    if (formBtn) formBtn.classList.toggle('active', mode === 'form');
+    if (jsonBtn) jsonBtn.classList.toggle('active', mode === 'json');
+}
+
+const toolModeFormBtn = $('toolModeFormBtn');
+const toolModeJsonBtn = $('toolModeJsonBtn');
+if (toolModeFormBtn) toolModeFormBtn.addEventListener('click', () => setToolInputMode('form'));
+if (toolModeJsonBtn) toolModeJsonBtn.addEventListener('click', () => setToolInputMode('json'));
+
+const openToolsHomeCard = $('openToolsHomeCard');
+if (openToolsHomeCard) {
+    openToolsHomeCard.addEventListener('click', () => showView('tools'));
 }
 
 const toolsSearchInput = $('toolsSearchInput');
@@ -1056,7 +1165,7 @@ if (toolCopyOutputBtn) {
     });
 }
 
-function collectToolArgs(tool) {
+function collectToolArgsFromForm(tool, allowMissingRequired = false) {
     const fields = schemaFieldsForTool(tool);
     const args = {};
     for (const f of fields) {
@@ -1066,7 +1175,7 @@ function collectToolArgs(tool) {
         const trimmed = raw.trim();
 
         if (trimmed === '') {
-            if (f.required && f.defaultValue === undefined) {
+            if (!allowMissingRequired && f.required && f.defaultValue === undefined) {
                 throw new Error(`Missing required parameter: ${f.key}`);
             }
             continue;
@@ -1109,6 +1218,23 @@ function collectToolArgs(tool) {
         }
     }
     return args;
+}
+
+function collectToolArgs(tool) {
+    if (toolInputMode === 'json') {
+        const raw = ($('toolRawJsonInput')?.value || '').trim() || '{}';
+        let parsed;
+        try {
+            parsed = JSON.parse(raw);
+        } catch (err) {
+            throw new Error('Invalid JSON arguments: ' + (err.message || err));
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new Error('Raw JSON arguments must be a JSON object (e.g. {}).');
+        }
+        return parsed;
+    }
+    return collectToolArgsFromForm(tool, false);
 }
 
 function formatProgress(job) {
@@ -1272,15 +1398,18 @@ toolRunBtn.addEventListener('click', async () => {
 
         if (data.error) {
             const duration = Math.round(performance.now() - startTime);
+            recordToolHistory(tool.name, args, false);
             renderToolOutputImages(data.images);
             $('toolOutputBody').textContent = 'Error: ' + data.error;
             $('toolResponseStatus').textContent = 'ERROR';
             $('toolResponseStatus').className = 'tool-res-badge tool-res-badge--error';
             $('toolResponseTime').textContent = duration + ' ms';
         } else if (data.jobId) {
+            recordToolHistory(tool.name, args, true);
             await pollToolProgress(data.jobId);
         } else {
             const duration = Math.round(performance.now() - startTime);
+            recordToolHistory(tool.name, args, true);
             renderToolOutputImages(data.images);
             $('toolOutputBody').textContent = typeof data.result === 'string' ? data.result : JSON.stringify(data.result, null, 2);
             $('toolResponseStatus').textContent = '200 OK';
@@ -1289,6 +1418,7 @@ toolRunBtn.addEventListener('click', async () => {
         }
     } catch (e) {
         const duration = Math.round(performance.now() - startTime);
+        recordToolHistory(tool.name, args, false);
         clearToolOutputImages();
         $('toolOutputBody').textContent = 'Network error: ' + e.message;
         $('toolResponseStatus').textContent = 'ERROR';

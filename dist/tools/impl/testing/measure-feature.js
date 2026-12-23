@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { sendAndWait, toolTextResponse } from "../../factory.js";
+import { sendAndWait, threadIdentityPreamble, toolTextResponse } from "../../factory.js";
 import { threadContextSchema } from "../../schemas.js";
 import { formatMeasurement, parseActionOutput, parseProbeOutput, runMeasurement, wrapAction, wrapProbe } from "./measure.js";
 const MAX_TOTAL_SECONDS = 150;
@@ -41,7 +41,7 @@ export default function register(server) {
         const call = async (code, timeoutMs) => {
             const res = await sendAndWait({
                 type: "get-data-by-code",
-                data: { source: `setthreadidentity(${threadContext});${code}` },
+                data: { source: `${threadIdentityPreamble(threadContext)}\n${code}` },
                 timeoutMs,
                 maxOutputChars: 4000,
             });

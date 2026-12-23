@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { sendAndWait } from "../../factory.js";
+import { describeResponse, sendAndWait } from "../../factory.js";
 import { maxOutputCharsSchema } from "../../schemas.js";
 
 export default function register(server: McpServer): void {
@@ -20,6 +20,6 @@ export default function register(server: McpServer): void {
         data: { action },
         maxOutputChars,
         stampClient: true,
-        failureMessage: () => "Failed to control anti-AFK.",
+        failureMessage: (response) => "Failed to control anti-AFK: " + describeResponse(response),
     }));
 }

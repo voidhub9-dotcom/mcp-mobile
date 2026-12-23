@@ -51,6 +51,8 @@ const TOOL_CATEGORY_BY_NAME: Record<string, string> = {
     "describe-screen": "Discovery & Inspection",
     "search-instances": "Discovery & Inspection",
     "get-descendants-tree": "Discovery & Inspection",
+    "inspect-instance": "Discovery & Inspection",
+    "watch-instance": "Discovery & Inspection",
     "get-console-output": "Discovery & Inspection",
     "research-game": "Discovery & Inspection",
 
@@ -59,6 +61,7 @@ const TOOL_CATEGORY_BY_NAME: Record<string, string> = {
     "semantic-search-scripts": "Scripts & Code",
     "get-script-content": "Scripts & Code",
     "get-ai-script-context": "Scripts & Code",
+    "inspect-module": "Scripts & Code",
     "map-remotes": "Scripts & Code",
     "check-script": "Scripts & Code",
 
@@ -72,6 +75,7 @@ const TOOL_CATEGORY_BY_NAME: Record<string, string> = {
 
     // Remotes & Security
     "remote-spy": "Remotes & Security",
+    "fire-remote": "Remotes & Security",
     "decrypt-remote": "Remotes & Security",
     "scan-anticheat": "Remotes & Security",
     "anticheat-bypass": "Remotes & Security",
@@ -79,6 +83,7 @@ const TOOL_CATEGORY_BY_NAME: Record<string, string> = {
     // GUI & Screenshots
     "click-button": "GUI & Screenshots",
     "type-text-box": "GUI & Screenshots",
+    "interact-world": "GUI & Screenshots",
     "client-screenshot": "GUI & Screenshots",
     "screenshot-window": "GUI & Screenshots",
     "list-roblox-windows": "GUI & Screenshots",

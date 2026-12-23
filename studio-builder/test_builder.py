@@ -38,14 +38,32 @@ async def exercise(work):
         await call(
             "build_model",
             name="Tower",
-            parts=[{"position": [12, 8, 0], "size": [6, 16, 6]}],
+            parts=[
+                {
+                    "name": "Pillar",
+                    "position": [12, 8, 0],
+                    "size": [6, 16, 6],
+                    "material": "Neon",
+                    "transparency": 0.2,
+                }
+            ],
         )
+        await call("set_lighting", clock_time=18.5, brightness=2.5, global_shadows=True)
+        await call("add_remote", name="Collect", kind="RemoteEvent", folder="Remotes")
         await call("create_ui", name="HUD", title="Dawn", subtitle="Solar power")
         await call(
             "create_script", True, name="Broken", source="local =", kind="server"
         )
         for kind in ["client", "server", "module"]:
             await call("create_script", name=kind, source="return 37", kind=kind)
+        assert (await call("read_script", path="ServerScriptService.server"))["result"] == "return 37"
+        await call("update_script", path="ServerScriptService.server", source="return 42")
+        assert (await call("read_script", path="ServerScriptService.server"))["result"] == "return 42"
+        await call("update_script", path="ServerScriptService.server", source="return 37")
+        await call("set_properties", path="Workspace.Tower.Pillar", properties={"Transparency": 0.1})
+        await call("add_remote", name="TempRemote", kind="RemoteEvent", folder="Remotes")
+        await call("delete_instance", path="ReplicatedStorage.Remotes.TempRemote")
+        await call("delete_instance", True, path="Workspace")
         await call("inspect_project")
         assert (await call("test_game"))["compiled"] == 3
         export = await call("export_place")
@@ -59,6 +77,7 @@ async def exercise(work):
         tree = ET.parse(xml)
         assert len(tree.findall(".//Item[@class='TextLabel']")) == 2
         assert len(tree.findall(".//Item[@class='SpawnLocation']")) == 2
+        assert len(tree.findall(".//Item[@class='RemoteEvent']")) == 1
         assert (
             len(
                 [

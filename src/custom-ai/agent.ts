@@ -1,6 +1,8 @@
 import { getMcpClient } from "./mcp-client.js";
+import { SERVER_INSTRUCTIONS } from "../bridge/mcp-transport.js";
 import { CUSTOM_AI_API_KEY, CUSTOM_AI_BASE_URL, CUSTOM_AI_API_VERSION, CUSTOM_AI_MODEL, CUSTOM_AI_MAX_TOKENS, CUSTOM_AI_THINKING_ENABLED, CUSTOM_AI_THINKING_BUDGET, CUSTOM_AI_AUTH_TYPE, CUSTOM_AI_AUTH_HEADER, CUSTOM_AI_BEARER_TOKEN, type CustomAiAuthType, } from "../config.js";
-const MAX_TOOL_ROUNDS = 10;
+const DEFAULT_MAX_TOOL_ROUNDS = 25;
+const HARD_MAX_TOOL_ROUNDS = 40;
 interface AnthropicTool {
     name: string;
     description: string;
@@ -40,6 +42,8 @@ export interface AgentConfig {
     apiVersion?: string;
     model?: string;
     maxTokens?: number;
+    maxToolRounds?: number;
+    systemPrompt?: string;
     thinkingEnabled?: boolean;
     thinkingBudget?: number;
     authType?: CustomAiAuthType;
@@ -140,9 +144,10 @@ export async function runAgentLoop(messages: AnthropicMessage[], config: AgentCo
         };
     }
     const baseUrl = config.baseUrl || CUSTOM_AI_BASE_URL;
-    const apiVersion = config.apiVersion || CUSTOM_AI_API_VERSION;
     const model = config.model || CUSTOM_AI_MODEL;
     const maxTokens = config.maxTokens || CUSTOM_AI_MAX_TOKENS;
+    const maxToolRounds = Math.min(HARD_MAX_TOOL_ROUNDS, Math.max(1, Math.floor(config.maxToolRounds || DEFAULT_MAX_TOOL_ROUNDS)));
+    const systemPrompt = (config.systemPrompt && config.systemPrompt.trim()) || SERVER_INSTRUCTIONS;
     const thinkingEnabled = config.thinkingEnabled ?? CUSTOM_AI_THINKING_ENABLED;
     const thinkingBudget = config.thinkingBudget || CUSTOM_AI_THINKING_BUDGET;
     const tools = await getTools();
@@ -150,10 +155,11 @@ export async function runAgentLoop(messages: AnthropicMessage[], config: AgentCo
     const allThinking: ThinkingBlock[] = [];
     const workingMessages = [...messages];
     const messagesUrl = buildMessagesUrl(baseUrl);
-    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    for (let round = 0; round < maxToolRounds; round++) {
         const requestBody: Record<string, unknown> = {
             model,
             max_tokens: maxTokens,
+            system: systemPrompt,
             messages: workingMessages,
         };
         if (tools.length > 0) {
@@ -208,6 +214,7 @@ export async function runAgentLoop(messages: AnthropicMessage[], config: AgentCo
                 content: contentBlocks,
             });
             const toolResultBlocks: any[] = [];
+            let stoppedByUser = false;
             for (const tu of toolUseBlocks) {
                 const toolName = tu.name || "";
                 const toolInput = tu.input || {};
@@ -215,6 +222,9 @@ export async function runAgentLoop(messages: AnthropicMessage[], config: AgentCo
                 const execResult = await executeTool(toolName, toolInput);
                 const resultText = execResult.textParts.join("\n");
                 toolCallsMade.push({ name: toolName, input: inputStr, result: resultText });
+                if (resultText.includes("STOPPED BY THE USER")) {
+                    stoppedByUser = true;
+                }
                 const resultContent: any[] = [{ type: "text", text: resultText }];
                 for (const img of execResult.imageBlocks) {
                     resultContent.push({
@@ -232,6 +242,15 @@ export async function runAgentLoop(messages: AnthropicMessage[], config: AgentCo
                     content: resultContent,
                     is_error: execResult.isError || undefined,
                 });
+                if (stoppedByUser)
+                    break;
+            }
+            if (stoppedByUser) {
+                return {
+                    content: "Stopped as requested on the dashboard AI Loop.",
+                    thinking: allThinking,
+                    toolCallsMade,
+                };
             }
             workingMessages.push({
                 role: "user",
@@ -251,6 +270,6 @@ export async function runAgentLoop(messages: AnthropicMessage[], config: AgentCo
         content: "",
         thinking: allThinking,
         toolCallsMade,
-        error: `Reached maximum tool call rounds (${MAX_TOOL_ROUNDS}). The model may be stuck in a loop.`,
+        error: `Reached maximum tool call rounds (${maxToolRounds}). The model may be stuck in a loop.`,
     };
 }

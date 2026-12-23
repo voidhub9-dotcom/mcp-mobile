@@ -98,6 +98,13 @@ export function toolTextResponse(text: string, options: ToolOutputOptions = {}, 
         ...(isError ? { isError: true } : {}),
     };
 }
+export function threadIdentityPreamble(level: number): string {
+    const safeLevel = Math.min(8, Math.max(0, Math.floor(Number.isFinite(level) ? level : 8)));
+    return `if type(setthreadidentity)=="function" then pcall(setthreadidentity,${safeLevel}) elseif type(setidentity)=="function" then pcall(setidentity,${safeLevel}) end`;
+}
+export function stripClientStamp(text: string): string {
+    return text.replace(/^\[client=[^\n]+\]\n/, "");
+}
 export function clientStampPrefix(): string {
     try {
         const clientId = getRoutingClientId();
@@ -127,6 +134,7 @@ export interface SendAndWaitOptions {
     data: Record<string, unknown>;
     timeoutMs?: number;
     maxOutputChars?: number;
+    skipTruncation?: boolean;
     truncationHint?: string;
     failureField?: "output" | "error";
     failureMessage?: (response: RobloxResponse | undefined) => string;
@@ -157,6 +165,9 @@ export async function sendAndWait(options: SendAndWaitOptions): Promise<ToolText
     // guard against a missing output on the "error" failureField path.
     const text = options.successMessage?.(response) ?? response.output ?? "Done.";
     const stamped = options.stampClient ? clientStampPrefix() + text : text;
+    if (options.skipTruncation) {
+        return { content: [{ type: "text", text: stamped }] };
+    }
     return toolTextResponse(stamped, {
         maxOutputChars: options.maxOutputChars,
         truncationHint: options.truncationHint,

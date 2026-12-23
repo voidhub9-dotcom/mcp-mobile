@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { sendAndWait } from "../../factory.js";
+import { describeResponse, sendAndWait } from "../../factory.js";
 import { maxOutputCharsSchema } from "../../schemas.js";
 
 export default function register(server: McpServer): void {
@@ -10,6 +10,8 @@ export default function register(server: McpServer): void {
         inputSchema: z.object({
             maxScripts: z
                 .number()
+                .min(5)
+                .max(100)
                 .describe("Max scripts to decompile and scan (5-100). Default 30.")
                 .optional()
                 .default(30),
@@ -23,8 +25,9 @@ export default function register(server: McpServer): void {
     }, async ({ maxScripts, scanSource, maxOutputChars }) => sendAndWait({
         type: "scan-anticheat",
         data: { maxScripts, scanSource },
+        timeoutMs: 45_000,
         maxOutputChars,
         stampClient: true,
-        failureMessage: () => "Failed to scan for anti-cheat.",
+        failureMessage: (response) => "Failed to scan for anti-cheat: " + describeResponse(response),
     }));
 }

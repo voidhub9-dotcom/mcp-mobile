@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { sendAndWait } from "../../factory.js";
+import { describeResponse, sendAndWait } from "../../factory.js";
 import { maxOutputCharsSchema } from "../../schemas.js";
 export default function register(server) {
     server.registerTool("get-console-output", {
@@ -33,6 +33,6 @@ export default function register(server) {
         maxOutputChars,
         stampClient: true,
         truncationHint: "Rerun get-console-output with a filter, lower limit, or summaryOnly=true.",
-        failureMessage: () => "Failed to get console output.",
+        failureMessage: (response) => "Failed to get console output: " + describeResponse(response),
     }));
 }

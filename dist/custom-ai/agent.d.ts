@@ -33,6 +33,8 @@ export interface AgentConfig {
     apiVersion?: string;
     model?: string;
     maxTokens?: number;
+    maxToolRounds?: number;
+    systemPrompt?: string;
     thinkingEnabled?: boolean;
     thinkingBudget?: number;
     authType?: CustomAiAuthType;

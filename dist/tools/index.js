@@ -45,6 +45,11 @@ import registerMapRemotes from "./impl/inspection/map-remotes.js";
 import registerCheckScript from "./impl/script/check-script.js";
 import registerRememberGame from "./impl/knowledge/remember-game.js";
 import registerRecallGame from "./impl/knowledge/recall-game.js";
+import registerInspectInstance from "./impl/inspection/inspect-instance.js";
+import registerInspectModule from "./impl/inspection/inspect-module.js";
+import registerWatchInstance from "./impl/inspection/watch-instance.js";
+import registerFireRemote from "./impl/remote-spy/fire-remote.js";
+import registerInteractWorld from "./impl/gui/interact-world.js";
 export function registerAllTools(server) {
     registerSetActiveClient(server);
     registerPinClient(server);
@@ -93,4 +98,9 @@ export function registerAllTools(server) {
     registerCheckScript(server);
     registerRememberGame(server);
     registerRecallGame(server);
+    registerInspectInstance(server);
+    registerInspectModule(server);
+    registerWatchInstance(server);
+    registerFireRemote(server);
+    registerInteractWorld(server);
 }

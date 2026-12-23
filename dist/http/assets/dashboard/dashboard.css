@@ -806,6 +806,108 @@ body[data-has-background-media="true"] .sidebar {
     min-height: 0;
 }
 
+.tool-params-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 28px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+    flex-wrap: wrap;
+}
+
+.tool-mode-tabs {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--surface);
+    flex-shrink: 0;
+}
+
+.tool-mode-tab {
+    border: none;
+    background: transparent;
+    color: var(--text-tertiary);
+    padding: 4px 12px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: var(--sans);
+}
+
+.tool-mode-tab.active {
+    background: var(--blue-dim, rgba(59, 130, 246, 0.15));
+    color: var(--blue);
+}
+
+.tool-history-strip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    min-width: 0;
+    flex: 1;
+    justify-content: flex-end;
+    scrollbar-width: none;
+}
+
+.tool-history-strip::-webkit-scrollbar { display: none; }
+
+.tool-history-chip {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 99px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-secondary);
+    font-family: var(--mono);
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.tool-history-chip:hover {
+    color: var(--text);
+    border-color: var(--border-light);
+}
+
+.tool-history-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--green);
+}
+
+.tool-history-dot--err {
+    background: var(--red, #ef4444);
+}
+
+.tool-json-panel {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    background: var(--code-bg, var(--surface));
+}
+
+.tool-raw-json-input {
+    flex: 1;
+    width: 100%;
+    min-height: 160px;
+    padding: 16px 28px;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.5;
+    outline: none;
+    resize: none;
+}
+
 .tool-params-panel {
     flex: 1;
     overflow-y: auto;

@@ -4,7 +4,7 @@ import { WebSocket } from "ws";
 import { z } from "zod";
 import { getInstanceRole, getRelaySocket, GetResponseOfIdFromClient, sendToClientsAndCollect, sendToClientsFireAndForget, } from "../../../bridge/handlers/shared/communication.js";
 import { resolveClientGroup } from "../../../bridge/handlers/shared/registry.js";
-import { toolTextResponse } from "../../factory.js";
+import { threadIdentityPreamble, toolTextResponse } from "../../factory.js";
 import { maxOutputCharsSchema, threadContextSchema } from "../../schemas.js";
 import { NO_CLIENT_ERROR } from "../../errors.js";
 
@@ -132,7 +132,7 @@ export default function register(server: McpServer): void {
             return toolTextResponse(group.error, {}, true);
         if (group.members.length === 0)
             return NO_CLIENT_ERROR;
-        const source = `setthreadidentity(${threadContext})\n${code}`;
+        const source = `${threadIdentityPreamble(threadContext)}\n${code}`;
         const results = sendToClientsFireAndForget("execute", { source }, group.members.map((m) => m.clientId));
         const dispatched = results.filter((r) => r.requestId !== null).length;
         const failed = results.length - dispatched;
@@ -164,7 +164,7 @@ export default function register(server: McpServer): void {
         if (group.members.length === 0)
             return NO_CLIENT_ERROR;
         const clampedTimeout = Math.min(Math.max(timeout, 1000), 120000);
-        const source = `setthreadidentity(${threadContext});${code}`;
+        const source = `${threadIdentityPreamble(threadContext)}\n${code}`;
         const results = await sendToClientsAndCollect("get-data-by-code", { source }, group.members.map((m) => m.clientId), clampedTimeout);
         const labelById = new Map(group.members.map((m) => [m.clientId, m.label]));
         let ok = 0;

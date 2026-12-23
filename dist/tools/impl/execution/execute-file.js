@@ -1,6 +1,6 @@
 import fs from "fs";
 import { z } from "zod";
-import { sendFireAndForget, toolTextResponse } from "../../factory.js";
+import { sendFireAndForget, threadIdentityPreamble, toolTextResponse } from "../../factory.js";
 import { threadContextSchema } from "../../schemas.js";
 import { exportTextToPasteVoid } from "../../../shared/paste-void.js";
 export default function register(server) {
@@ -41,7 +41,7 @@ export default function register(server) {
         }
         const rawUrl = upload.url;
         console.error(`Uploaded script from ${source} to ${rawUrl}, executing in thread ${threadContext}...`);
-        const loadstringSource = `setthreadidentity(${threadContext})\nloadstring(game:HttpGet("${rawUrl}"))()`;
+        const loadstringSource = `${threadIdentityPreamble(threadContext)}\nlocal fn, err = loadstring(game:HttpGet("${rawUrl}"))\nif not fn then error("Compile error: " .. tostring(err)) end\nfn()`;
         return sendFireAndForget({
             type: "execute",
             data: { source: loadstringSource },

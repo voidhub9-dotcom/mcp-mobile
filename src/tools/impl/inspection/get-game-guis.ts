@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { sendAndWait } from "../../factory.js";
+import { describeResponse, sendAndWait } from "../../factory.js";
 import { maxOutputCharsSchema } from "../../schemas.js";
 
 export default function register(server: McpServer): void {
@@ -33,8 +33,9 @@ export default function register(server: McpServer): void {
     }, async ({ guiFilter, includeHidden, maxDepth, limit, maxOutputChars }) => sendAndWait({
         type: "get-game-guis",
         data: { guiFilter, includeHidden, maxDepth, limit },
+        timeoutMs: 25_000,
         maxOutputChars,
         stampClient: true,
-        failureMessage: () => "Failed to get game GUIs.",
+        failureMessage: (response) => "Failed to get game GUIs: " + describeResponse(response),
     }));
 }

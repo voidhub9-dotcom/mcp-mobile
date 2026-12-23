@@ -1,0 +1,19 @@
+import { z } from "zod";
+import { describeResponse, sendAndWait } from "../../factory.js";
+import { maxOutputCharsSchema } from "../../schemas.js";
+export default function register(server) {
+    server.registerTool("get-player-state", {
+        title: "Get current player state snapshot",
+        description: "Returns a comprehensive snapshot of the local player's current state: character position/health/walkspeed, leaderstats, player attributes, backpack items, equipped tool, replicated player data folders, visible ScreenGuis, and nearby interesting parts/NPCs within 50 studs. Use this to understand what the player is holding, where they are, and what objective state exists before writing automation scripts.",
+        inputSchema: z.object({
+            maxOutputChars: maxOutputCharsSchema,
+        }),
+    }, async ({ maxOutputChars }) => sendAndWait({
+        type: "get-player-state",
+        data: {},
+        timeoutMs: 20_000,
+        maxOutputChars,
+        stampClient: true,
+        failureMessage: (response) => "Failed to get player state: " + describeResponse(response),
+    }));
+}

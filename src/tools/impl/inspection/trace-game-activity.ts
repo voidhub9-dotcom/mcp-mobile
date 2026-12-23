@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { sendAndWait } from "../../factory.js";
+import { describeResponse, sendAndWait } from "../../factory.js";
 import { maxOutputCharsSchema } from "../../schemas.js";
 
 export default function register(server: McpServer): void {
@@ -10,16 +10,22 @@ export default function register(server: McpServer): void {
         inputSchema: z.object({
             duration: z
                 .number()
+                .min(1)
+                .max(30)
                 .describe("How many seconds to observe (1-30). Default 5.")
                 .optional()
                 .default(5),
             maxOutputChars: maxOutputCharsSchema,
         }),
-    }, async ({ duration, maxOutputChars }) => sendAndWait({
-        type: "trace-game-activity",
-        data: { duration },
-        maxOutputChars,
-        stampClient: true,
-        failureMessage: () => "Failed to trace game activity.",
-    }));
+    }, async ({ duration, maxOutputChars }) => {
+        const safeDuration = Math.min(30, Math.max(1, Number.isFinite(duration) ? duration : 5));
+        return sendAndWait({
+            type: "trace-game-activity",
+            data: { duration: safeDuration },
+            timeoutMs: Math.max(20_000, Math.round(safeDuration * 1000) + 15_000),
+            maxOutputChars,
+            stampClient: true,
+            failureMessage: (response) => "Failed to trace game activity: " + describeResponse(response),
+        });
+    });
 }

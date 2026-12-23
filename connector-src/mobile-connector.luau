@@ -128,7 +128,7 @@ CheckCap("cloneref", function() return type(cloneref) == "function" end)
 CheckCap("getinstances", function() return type(getinstances) == "function" end)
 CheckCap("firesignal", function() return type(firesignal) == "function" end)
 
-CheckCap("VirtualInputManager", function() return Instance.new("VirtualInputManager") ~= nil end)
+CheckCap("VirtualInputManager", function() return game:GetService("VirtualInputManager") ~= nil end)
 CheckCap("keypress", function() return type(keypress) == "function" end)
 CheckCap("screenshot", function() return type(screenshot) == "function" end)
 CheckCap("takescreenshot", function() return type(takescreenshot) == "function" end)
@@ -459,13 +459,25 @@ end
 Callbacks["execute"] = function(data)
     task.defer(function()
         SetThreadIdentity(8)
-        loadstring(data.source)()
+        local fn, compileErr = loadstring(data.source)
+        if not fn then
+            warn("[MCP execute] Compile error: " .. tostring(compileErr))
+            return
+        end
+        local ok, runErr = pcall(fn)
+        if not ok then
+            warn("[MCP execute] Runtime error: " .. tostring(runErr))
+        end
     end)
 end
 
 Callbacks["get-data-by-code"] = function(data)
     SetThreadIdentity(8)
-    return table.pack(loadstring(data.source)())
+    local fn, compileErr = loadstring(data.source)
+    if not fn then
+        error("Compile error: " .. tostring(compileErr))
+    end
+    return table.pack(fn())
 end
 
 RawCallbacks["get-console-output"] = true
@@ -532,16 +544,22 @@ Callbacks["get-console-output"] = function(data)
 end
 
 Callbacks["get-game-info"] = function(data)
-    local productInfo = MarketplaceService:GetProductInfo(game.PlaceId)
+    local okInfo, productInfo = pcall(function() return MarketplaceService:GetProductInfo(game.PlaceId) end)
+    productInfo = okInfo and productInfo or {}
+    local creator = productInfo.Creator or {}
     local info = {
         PlaceId = game.PlaceId,
         GameId = game.GameId,
         PlaceVersion = game.PlaceVersion,
-        PlaceName = productInfo.Name,
-        Creator = productInfo.Creator.Name,
-        CreatorType = tostring(productInfo.Creator.CreatorType),
-        CreatorId = productInfo.Creator.CreatorTargetId,
+        PlaceName = productInfo.Name or "Unknown",
+        Creator = creator.Name or "Unknown",
+        CreatorType = tostring(creator.CreatorType or "Unknown"),
+        CreatorId = creator.CreatorTargetId or 0,
         JobId = game.JobId,
+        LocalPlayer = Players.LocalPlayer and Players.LocalPlayer.Name or "Unknown",
+        PlayerCount = #Players:GetPlayers(),
+        MaxPlayers = Players.MaxPlayers,
+        IsStudio = RunService:IsStudio(),
         Mobile = true,
         Executor = ExecutorName,
         Platform = Platform,
@@ -676,13 +694,20 @@ Callbacks["type-text-box"] = function(data)
     task.wait(0.05)
 
     if useKeyPress and Capabilities.VirtualInputManager then
-        local VirtualInputManager = Instance.new("VirtualInputManager")
-        pcall(function()
-            for i = 1, #text do
-                VirtualInputManager:SendTextInput(text:sub(i, i), nil, game)
-                task.wait(0.01)
+        local okVim, VirtualInputManager = pcall(function() return game:GetService("VirtualInputManager") end)
+        if okVim and VirtualInputManager then
+            local okType = pcall(function()
+                for i = 1, #text do
+                    VirtualInputManager:SendTextInput(text:sub(i, i), nil, game)
+                    task.wait(0.01)
+                end
+            end)
+            if not okType then
+                textBox.Text = text
             end
-        end)
+        else
+            textBox.Text = text
+        end
     else
         textBox.Text = text
     end
@@ -702,7 +727,9 @@ Callbacks["click-button"] = function(data)
 
     local button
     if typeof(path) == "string" then
-        button = loadstring("return " .. path)()
+        local fn, err = loadstring("return " .. path)
+        assert(fn, "Invalid button path: " .. tostring(err))
+        button = fn()
     else
         button = path
     end
@@ -712,15 +739,21 @@ Callbacks["click-button"] = function(data)
 
     if not Capabilities.firesignal then
         if Capabilities.VirtualInputManager then
-            local VirtualInputManager = Instance.new("VirtualInputManager")
-            pcall(function()
-                VirtualInputManager:SendTouchEvent(true, button.AbsolutePosition.X, button.AbsolutePosition.Y, game)
-                task.wait(0.05)
-                VirtualInputManager:SendTouchEvent(false, button.AbsolutePosition.X, button.AbsolutePosition.Y, game)
-            end)
-            return { status = "success", message = "Simulated touch on button (firesignal unavailable)." }
+            local okVim, VirtualInputManager = pcall(function() return game:GetService("VirtualInputManager") end)
+            if okVim and VirtualInputManager then
+                local cx = math.floor(button.AbsolutePosition.X + button.AbsoluteSize.X / 2)
+                local cy = math.floor(button.AbsolutePosition.Y + button.AbsoluteSize.Y / 2 + 36)
+                local okClick = pcall(function()
+                    VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
+                    task.wait(0.05)
+                    VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
+                end)
+                if okClick then
+                    return { status = "success", message = string.format("Simulated click at (%d, %d) on button (firesignal unavailable).", cx, cy) }
+                end
+            end
         end
-        error("Your executor does not support 'firesignal' or touch simulation.")
+        error("Your executor does not support 'firesignal' or VirtualInputManager click simulation.")
     end
 
     local Signals = { "Activated", "MouseButton1Down", "MouseButton2Down", "MouseButton1Click", "MouseButton2Click" }
@@ -735,25 +768,56 @@ Callbacks["click-button"] = function(data)
     return { status = "success", message = "Successfully fired click signals on Button." }
 end
 
+RawCallbacks["get-script-content"] = true
 Callbacks["get-script-content"] = function(data)
-    local script
-    if typeof(data.script) == "string" then
-        script = loadstring("return " .. data.script)()
-    else
-        script = data.script
+    local scriptObj = nil
+    if type(data.debugId) == "string" and data.debugId ~= "" and type(getscripts) == "function" then
+        for _, s in ipairs(getscripts()) do
+            local okId, id = pcall(function() return s:GetDebugId() end)
+            if okId and id == data.debugId then
+                scriptObj = s
+                break
+            end
+        end
     end
-    assert(typeof(script) == "Instance" and script:IsA("LuaSourceContainer"),
+    if not scriptObj and type(data.source) == "string" and data.source ~= "" then
+        local fn, err = loadstring(data.source)
+        assert(fn, "Invalid script getter source: " .. tostring(err))
+        scriptObj = fn()
+    elseif not scriptObj and typeof(data.script) == "string" and data.script ~= "" then
+        local fn, err = loadstring("return " .. data.script)
+        assert(fn, "Invalid script path: " .. tostring(err))
+        scriptObj = fn()
+    elseif not scriptObj and typeof(data.script) == "Instance" then
+        scriptObj = data.script
+    end
+    assert(typeof(scriptObj) == "Instance" and scriptObj:IsA("LuaSourceContainer"),
         "Path did not resolve to a LuaSourceContainer.")
 
-    local source = SafeDecompile(script)
-    if source then return source end
-
-    local bytecode = SafeGetBytecode(script)
-    if bytecode then
-        return "-- Bytecode retrieved but decompiler not available on this executor.\n-- Bytecode length: " .. #bytecode .. " bytes"
+    local source = SafeDecompile(scriptObj)
+    if not source then
+        local bytecode = SafeGetBytecode(scriptObj)
+        if bytecode then
+            return "-- Bytecode retrieved but decompiler not available on this executor.\n-- Bytecode length: " .. #bytecode .. " bytes"
+        end
+        error("Neither decompile() nor getscriptbytecode() is available on this executor. Script inspection is limited.")
     end
 
-    error("Neither decompile() nor getscriptbytecode() is available on this executor. Script inspection is limited.")
+    local lines = string.split(source, "\n")
+    local totalLines = #lines
+    local maxLines = math.max(1, math.min(tonumber(data.maxLines) or 80, 2000))
+    local startLine = data.startLine and math.max(1, math.min(math.floor(tonumber(data.startLine) or 1), totalLines)) or 1
+    local reqEnd = data.endLine and math.max(startLine, math.min(math.floor(tonumber(data.endLine) or totalLines), totalLines)) or totalLines
+    local endLine = math.min(reqEnd, startLine + maxLines - 1)
+    local slice = {}
+    for i = startLine, endLine do
+        table.insert(slice, lines[i])
+    end
+    local footer = ""
+    if endLine < reqEnd then
+        footer = string.format("\n-- Output truncated to %d lines. Rerun with startLine=%d or a tighter range to continue.", maxLines, endLine + 1)
+    end
+    return string.format("-- Lines %d-%d of %d\n%s%s", startLine, endLine, totalLines, table.concat(slice, "\n"), footer)
 end
 
 Callbacks["script-grep"] = function(data)

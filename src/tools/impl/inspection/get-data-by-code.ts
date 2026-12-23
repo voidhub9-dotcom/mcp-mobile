@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { describeResponse, sendAndWait } from "../../factory.js";
+import { describeResponse, sendAndWait, threadIdentityPreamble } from "../../factory.js";
 import { maxOutputCharsSchema, threadContextSchema } from "../../schemas.js";
 export default function register(server: McpServer): void {
     server.registerTool("get-data-by-code", {
@@ -23,7 +23,7 @@ export default function register(server: McpServer): void {
         const clampedTimeout = Math.min(Math.max(timeout, 1000), 120000);
         return sendAndWait({
             type: "get-data-by-code",
-            data: { source: `setthreadidentity(${threadContext});${code}` },
+            data: { source: `${threadIdentityPreamble(threadContext)}\n${code}` },
             timeoutMs: clampedTimeout,
             maxOutputChars,
             stampClient: true,

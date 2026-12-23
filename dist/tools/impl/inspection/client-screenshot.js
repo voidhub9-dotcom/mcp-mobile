@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { sendAndWait, clientStampPrefix } from "../../factory.js";
+import { sendAndWait, clientStampPrefix, stripClientStamp } from "../../factory.js";
 import { maxOutputCharsSchema } from "../../schemas.js";
 import { describeScreenshotEnvironment, isSupported as osScreenshotSupported, performScreenshot } from "../../../platform/windows-screenshot.js";
 import { getRoutingClientId, resolveTargetClient } from "../../../bridge/handlers/shared/registry.js";
@@ -47,7 +47,7 @@ function parseImageFromText(text) {
 }
 function parseCaptureError(text) {
     try {
-        const payload = JSON.parse(text);
+        const payload = JSON.parse(stripClientStamp(text).trim());
         if (payload.success === false || typeof payload.error === "string") {
             return typeof payload.error === "string" ? payload.error : "Client screenshot capture failed.";
         }
@@ -101,7 +101,8 @@ export default function register(server) {
         const result = await sendAndWait({
             type: "client-screenshot",
             data: { maxWidth, quality },
-            maxOutputChars: 32000,
+            timeoutMs: 30000,
+            skipTruncation: true,
             stampClient: true,
             failureMessage: () => "Failed to capture client screenshot. The connected executor may not support in-game screenshot capture.",
         });
@@ -150,10 +151,11 @@ export default function register(server) {
             ?.filter((c) => c.type === "text")
             .map((c) => c.text)
             .join("");
+        const cleanText = text ? stripClientStamp(text).trim() : "";
         // Handle URL-based response (connector uploaded to paste-void)
-        if (text) {
+        if (cleanText) {
             try {
-                const payload = JSON.parse(text);
+                const payload = JSON.parse(cleanText);
                 if (payload.imageUrl) {
                     const imgRes = await fetch(payload.imageUrl);
                     if (imgRes.ok) {

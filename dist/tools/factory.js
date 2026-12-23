@@ -84,6 +84,13 @@ export function toolTextResponse(text, options = {}, isError = false) {
         ...(isError ? { isError: true } : {}),
     };
 }
+export function threadIdentityPreamble(level) {
+    const safeLevel = Math.min(8, Math.max(0, Math.floor(Number.isFinite(level) ? level : 8)));
+    return `if type(setthreadidentity)=="function" then pcall(setthreadidentity,${safeLevel}) elseif type(setidentity)=="function" then pcall(setidentity,${safeLevel}) end`;
+}
+export function stripClientStamp(text) {
+    return text.replace(/^\[client=[^\n]+\]\n/, "");
+}
 export function clientStampPrefix() {
     try {
         const clientId = getRoutingClientId();
@@ -132,6 +139,9 @@ export async function sendAndWait(options) {
     // guard against a missing output on the "error" failureField path.
     const text = options.successMessage?.(response) ?? response.output ?? "Done.";
     const stamped = options.stampClient ? clientStampPrefix() + text : text;
+    if (options.skipTruncation) {
+        return { content: [{ type: "text", text: stamped }] };
+    }
     return toolTextResponse(stamped, {
         maxOutputChars: options.maxOutputChars,
         truncationHint: options.truncationHint,

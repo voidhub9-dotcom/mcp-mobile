@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { sendAndWait } from "../../factory.js";
+import { describeResponse, sendAndWait } from "../../factory.js";
 import { maxOutputCharsSchema } from "../../schemas.js";
 
 export default function register(server: McpServer): void {
@@ -28,8 +28,9 @@ export default function register(server: McpServer): void {
     }, async ({ keywords, limit, maxDepth, maxOutputChars }) => sendAndWait({
         type: "find-game-systems",
         data: { keywords, limit, maxDepth },
+        timeoutMs: 30_000,
         maxOutputChars,
         stampClient: true,
-        failureMessage: () => "Failed to find game systems.",
+        failureMessage: (response) => "Failed to find game systems: " + describeResponse(response),
     }));
 }

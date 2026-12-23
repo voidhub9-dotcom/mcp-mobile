@@ -1,9 +1,9 @@
-import { getActiveClientId, resolveTargetClient, } from "../../../bridge/handlers/shared/registry.js";
+import { getRoutingClientId, resolveTargetClient, } from "../../../bridge/handlers/shared/registry.js";
 import { getScriptSourceIndex, } from "../../../bridge/handlers/shared/script-source-store.js";
 import { toolTextResponse } from "../../factory.js";
 import { INVALID_CLIENT_ERROR, NO_CLIENT_ERROR } from "../../errors.js";
 export function fetchScriptSearchIndex(options = {}) {
-    const selectedClientId = getActiveClientId();
+    const selectedClientId = getRoutingClientId();
     const target = resolveTargetClient(selectedClientId);
     if (!target) {
         return {

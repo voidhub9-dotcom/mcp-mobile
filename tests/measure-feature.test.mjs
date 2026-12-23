@@ -182,7 +182,10 @@ test("measure-feature tool end to end through the real registry and dispatcher",
         assert.match(text, /Before \(feature off\).*rate \+?0\.0\/min/);
         assert.match(text, /Stopped after turning it off: yes/);
         assert.equal(on, false, "the simulated feature was left off");
-        assert.ok(seen.some((s) => s.startsWith("setthreadidentity(8);")), "uses the requested thread identity");
+        assert.ok(
+            seen.some((s) => /setthreadidentity[,(]\s*8\)/.test(s) && /setidentity[,(]\s*8\)/.test(s)),
+            "uses the requested thread identity with mobile-safe guard",
+        );
         assert.ok(seen.every((s) => !/pin|broadcast/i.test(s)), "all calls went to the single pinned client");
     }
     finally {

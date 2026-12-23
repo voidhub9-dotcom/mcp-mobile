@@ -3,6 +3,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerAllTools } from "../tools/index.js";
 import { installPresenceToolHook } from "../discord/tool-hook.js";
+import { installActivityToolHook } from "../tools/impl/task/activity-hook.js";
 let client = null;
 let connected = false;
 export async function initMcpClient() {
@@ -12,6 +13,7 @@ export async function initMcpClient() {
         instructions: "Internal MCP server for DeepSeek agent. Provides the same tools as the main server.",
     });
     installPresenceToolHook(internalServer);
+    installActivityToolHook(internalServer);
     registerAllTools(internalServer);
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     client = new Client({ name: "deepseek-agent", version: "1.0.0" }, { capabilities: {} });

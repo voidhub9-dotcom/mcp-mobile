@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { sendAndWait } from "../../factory.js";
+import { describeResponse, sendAndWait } from "../../factory.js";
 import { maxOutputCharsSchema } from "../../schemas.js";
 
 export default function register(server: McpServer): void {
@@ -13,8 +13,9 @@ export default function register(server: McpServer): void {
     }, async ({ maxOutputChars }) => sendAndWait({
         type: "get-player-state",
         data: {},
+        timeoutMs: 20_000,
         maxOutputChars,
         stampClient: true,
-        failureMessage: () => "Failed to get player state.",
+        failureMessage: (response) => "Failed to get player state: " + describeResponse(response),
     }));
 }

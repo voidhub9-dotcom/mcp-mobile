@@ -46,12 +46,13 @@ export default function register(server) {
         }
         if (!isSupported()) {
             try {
-                const { sendAndWait } = await import("../../factory.js");
+                const { sendAndWait, stripClientStamp } = await import("../../factory.js");
                 const result = await sendAndWait({
                     type: "client-screenshot",
                     data: { maxWidth, quality: 80 },
+                    timeoutMs: 30000,
                     stampClient: true,
-                    maxOutputChars: 32000,
+                    skipTruncation: true,
                     failureMessage: () => buildScreenshotDiagnosis(),
                 });
                 if (result.isError)
@@ -60,7 +61,24 @@ export default function register(server) {
                     ?.filter((c) => c.type === "text")
                     .map((c) => c.text ?? "")
                     .join("");
-                const match = text.match(/data:image\/([a-z]+);base64,([A-Za-z0-9+/=]+)/);
+                const cleanText = stripClientStamp(text).trim();
+                try {
+                    const parsed = JSON.parse(cleanText);
+                    if (parsed.imageUrl) {
+                        const imgRes = await fetch(parsed.imageUrl);
+                        if (imgRes.ok) {
+                            const b64 = Buffer.from(await imgRes.arrayBuffer()).toString("base64");
+                            return await finishImage(b64, parsed.mimeType ?? "image/png", exportToPasteVoid, `In-game screenshot captured (${parsed.imageUrl}).`);
+                        }
+                        return { content: [{ type: "text", text: `Screenshot URL: ${parsed.imageUrl}` }] };
+                    }
+                    if (parsed.imageBase64) {
+                        return await finishImage(parsed.imageBase64, parsed.mimeType ?? "image/png", exportToPasteVoid, "In-game screenshot captured.");
+                    }
+                }
+                catch {
+                }
+                const match = cleanText.match(/data:image\/([a-z]+);base64,([A-Za-z0-9+/=]+)/);
                 if (match)
                     return await finishImage(match[2], `image/${match[1]}`, exportToPasteVoid, "In-game screenshot captured.");
                 return result;

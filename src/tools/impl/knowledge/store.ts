@@ -121,6 +121,26 @@ export async function clearKnowledge(placeId: number): Promise<boolean> {
     }
 }
 
+export async function listKnowledge(): Promise<GameKnowledge[]> {
+    try {
+        const entries = await fs.readdir(KNOWLEDGE_DIR);
+        const items: GameKnowledge[] = [];
+        for (const entry of entries) {
+            const match = entry.match(/^(\d+)\.json$/);
+            if (!match)
+                continue;
+            const k = await readKnowledge(Number(match[1]));
+            if (k && !isKnowledgeEmpty(k))
+                items.push(k);
+        }
+        items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+        return items;
+    }
+    catch {
+        return [];
+    }
+}
+
 function section(title: string, items: string[]): string | null {
     if (items.length === 0)
         return null;
